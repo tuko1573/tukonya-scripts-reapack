@@ -10,17 +10,17 @@
     <reapack name="TUKONYA_Render.lua" type="script" desc="TUKONYA RENDER">
       <version name="2.11.2" author="tuko" time="2026-12-02T12:00:00Z">
         <changelog><![CDATA[2.11.2: Windows で使えるように直した。Mastering の曲目シートの取り込み（URL の & で切れていた）と DDP の確認（必ず「CDイメージが見つからない」になっていた）が Windows でも通るようにした。同じ名前で書き出し直したとき、前のファイルを新しい物で置き換えられるようにした（Windows では名前の付け替えに失敗して止まっていた。前のファイルが消せなかったときは完了画面で知らせる）。「\」区切りの書き出しパターンも読めるようにした。Mac での動きは変わらない。]]></changelog>
-        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/TUKONYA_Render.lua</source>
-        <source file="tukonya_render_model.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_model.lua</source>
-        <source file="tukonya_render_core.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_core.lua</source>
-        <source file="tukonya_render_settings.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_settings.lua</source>
-        <source file="tukonya_render_store.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_store.lua</source>
-        <source file="tukonya_render_snapshot.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_snapshot.lua</source>
-        <source file="tukonya_vstpreset_lib.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_vstpreset_lib.lua</source>
-        <source file="tukonya_mastering_lib.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_mastering_lib.lua</source>
-        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/README.md</source>
-        <source file="template/TUKONYA_RENDER_template.RPP">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/template/TUKONYA_RENDER_template.RPP</source>
-        <source file="template/Media/PREVIEWONLY.wav">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/template/Media/PREVIEWONLY.wav</source>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/TUKONYA_Render.lua</source>
+        <source file="tukonya_render_model.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_render_model.lua</source>
+        <source file="tukonya_render_core.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_render_core.lua</source>
+        <source file="tukonya_render_settings.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_render_settings.lua</source>
+        <source file="tukonya_render_store.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_render_store.lua</source>
+        <source file="tukonya_render_snapshot.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_render_snapshot.lua</source>
+        <source file="tukonya_vstpreset_lib.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_vstpreset_lib.lua</source>
+        <source file="tukonya_mastering_lib.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/tukonya_mastering_lib.lua</source>
+        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/README.md</source>
+        <source file="template/TUKONYA_RENDER_template.RPP">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/template/TUKONYA_RENDER_template.RPP</source>
+        <source file="template/Media/PREVIEWONLY.wav">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/ee47fb4241e265f72ebe54a4e1c5610b3ce4119d/Rendering/template/Media/PREVIEWONLY.wav</source>
       </version>
       <version name="2.11.1" author="tuko" time="2026-11-29T12:00:00Z">
         <changelog><![CDATA[2.11.1: 2mix Render / 2mix Preview に「REFERENCEフォルダに追加する」を追加。書き出しに成功すると、REFERENCE フォルダ（名前は窓で変えられる）の先頭に新しいトラックを作り、書き出した音を書き出しの頭の位置に置く（2mix はディザーなしの WAV、Preview は書き出した物そのまま。透かしありだけの回は透かしあり）。前にこの機能で入れた版はミュートする（ほかのトラックには触らない）。REFERENCE が無い・MASTER/2MIXBUS の中にあるときは入れずに完了画面で知らせる。2mix Render / 2mix Preview に Mastering と同じ「出力の一覧」（出力を追加／削除）を追加し、WAV（サンプルレート・ビット深度・行ごとのディザー）・AAC・MP3 を1回で出せるようにした（ハードを通すのは1回。初期設定のままなら今までと同じファイル）。ハードを通す書き出しが途中で止まっても、透かし前の中間ファイルを残さないようにした。]]></changelog>
