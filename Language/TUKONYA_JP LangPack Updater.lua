@@ -1,7 +1,9 @@
 -- @description TUKONYA JP LangPack Updater
 -- @author tuko
--- @version 1.0.0
--- @changelog 1.0.0: Shippo Blend Plugins 0.3.0 の日本語パッチ自動更新を独立させた。
+-- @version 1.0.1
+-- @changelog
+--   1.0.1: Mac で古いバックアップ（新しい3つより前の物）が消えずに溜まり続けていたのを直した。
+--   1.0.0: Shippo Blend Plugins 0.3.0 の日本語パッチ自動更新を独立させた。
 -- @about
 --   REAPERの日本語パッチ（ReaperLangPack）を配布元から自動で最新に保ちます。
 --   REAPER起動時に1日1回だけ確認し、新しい版があれば差し替えます。別の日本語パッチを使っている場合はこの配布元の版に切り替えます（元のファイルは残します）。

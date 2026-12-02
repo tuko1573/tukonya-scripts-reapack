@@ -270,7 +270,7 @@ if [ -f "$DEST" ]; then
   old=$(head -1 "$DEST" | tr -d '\r'); old="${old#\#NAME:}"
   if cmp -s "$f" "$DEST"; then echo "$lm" > "$STAMP"; echo "SAME" > "$STATUS"; rm -rf dl.zip ex hdr.txt; exit 0; fi
   cp -p "$DEST" "$WORK/backup_$(date +%Y%m%d_%H%M%S).ReaperLangPack" || { echo "FAIL|BACKUP" > "$STATUS"; exit 0; }
-  ls -t "$WORK"/backup_*.ReaperLangPack 2>/dev/null | tail -n +4 | xargs rm -f
+  ls -t backup_*.ReaperLangPack 2>/dev/null | tail -n +4 | xargs rm -f
 fi
 cp "$f" "$DEST.tmp" && mv -f "$DEST.tmp" "$DEST" || { echo "FAIL|INSTALL" > "$STATUS"; exit 0; }
 echo "$lm" > "$STAMP"
