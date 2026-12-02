@@ -167,28 +167,28 @@
     <reapack name="TUKONYA_Team Plugin Checker.lua" type="script" desc="TUKONYA Team Plugin Checker">
       <version name="1.0.2" author="tuko" time="2026-12-02T12:00:00Z">
         <changelog><![CDATA[1.0.2: Windows で「参照…」のフォルダ選択が、今の共有フォルダから開くようにした。]]></changelog>
-        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_Team%20Plugin%20Checker.lua</source>
-        <source main="main" file="TUKONYA_Team Plugin Checker (Send Now).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_Team%20Plugin%20Checker%20(Send%20Now).lua</source>
-        <source main="main" file="TUKONYA_Team Plugin Checker (Install Startup).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_Team%20Plugin%20Checker%20(Install%20Startup).lua</source>
-        <source file="lib/tpc_bootstrap.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_bootstrap.lua</source>
-        <source file="lib/tpc_collector.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_collector.lua</source>
-        <source file="lib/tpc_config.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_config.lua</source>
-        <source file="lib/tpc_dialog.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_dialog.lua</source>
-        <source file="lib/tpc_ini.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_ini.lua</source>
-        <source file="lib/tpc_json.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_json.lua</source>
-        <source file="lib/tpc_matcher.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_matcher.lua</source>
-        <source file="lib/tpc_matcher_links.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_matcher_links.lua</source>
-        <source file="lib/tpc_normalize.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_normalize.lua</source>
-        <source file="lib/tpc_startup.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_startup.lua</source>
-        <source file="lib/tpc_store.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_store.lua</source>
-        <source file="lib/tpc_ui.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_ui.lua</source>
-        <source file="lib/tpc_ui_popups.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_ui_popups.lua</source>
-        <source file="lib/tpc_ui_settings.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_ui_settings.lua</source>
-        <source file="lib/tpc_ui_tabs.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_ui_tabs.lua</source>
-        <source file="lib/tpc_viewmodel.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_viewmodel.lua</source>
-        <source file="lib/tpc_viewmodel_actions.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_viewmodel_actions.lua</source>
-        <source file="lib/tpc_viewmodel_sort.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/tpc_viewmodel_sort.lua</source>
-        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/README.md</source>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/TUKONYA_Team%20Plugin%20Checker.lua</source>
+        <source main="main" file="TUKONYA_Team Plugin Checker (Send Now).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/TUKONYA_Team%20Plugin%20Checker%20(Send%20Now).lua</source>
+        <source main="main" file="TUKONYA_Team Plugin Checker (Install Startup).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/TUKONYA_Team%20Plugin%20Checker%20(Install%20Startup).lua</source>
+        <source file="lib/tpc_bootstrap.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_bootstrap.lua</source>
+        <source file="lib/tpc_collector.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_collector.lua</source>
+        <source file="lib/tpc_config.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_config.lua</source>
+        <source file="lib/tpc_dialog.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_dialog.lua</source>
+        <source file="lib/tpc_ini.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_ini.lua</source>
+        <source file="lib/tpc_json.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_json.lua</source>
+        <source file="lib/tpc_matcher.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_matcher.lua</source>
+        <source file="lib/tpc_matcher_links.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_matcher_links.lua</source>
+        <source file="lib/tpc_normalize.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_normalize.lua</source>
+        <source file="lib/tpc_startup.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_startup.lua</source>
+        <source file="lib/tpc_store.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_store.lua</source>
+        <source file="lib/tpc_ui.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_ui.lua</source>
+        <source file="lib/tpc_ui_popups.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_ui_popups.lua</source>
+        <source file="lib/tpc_ui_settings.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_ui_settings.lua</source>
+        <source file="lib/tpc_ui_tabs.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_ui_tabs.lua</source>
+        <source file="lib/tpc_viewmodel.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_viewmodel.lua</source>
+        <source file="lib/tpc_viewmodel_actions.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_viewmodel_actions.lua</source>
+        <source file="lib/tpc_viewmodel_sort.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/lib/tpc_viewmodel_sort.lua</source>
+        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/f5edc52c222b4de053031ee377d638e6d2d2f244/Utility/README.md</source>
       </version>
       <version name="1.0.1" author="tuko" time="2026-09-24T12:00:00Z">
         <changelog><![CDATA[初回設定とプロファイル追加を設定タブの中の入力欄に変更。共有フォルダは「参照…」でフォルダを選べる。]]></changelog>
