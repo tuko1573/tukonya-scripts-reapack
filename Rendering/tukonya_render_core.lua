@@ -23,7 +23,7 @@
 local DIR = debug.getinfo(1, "S").source:match("@(.*[/\\])") or ""
 local S = dofile(DIR .. "tukonya_render_settings.lua")
 
-local C = { DIR = DIR, Settings = S, VERSION = "2.11.1" }
+local C = { DIR = DIR, Settings = S, VERSION = "2.11.2" }
 
 -- v2.10.0: 書き出し番号（Store）と SWS スナップショット（Snapshot）。どちらも2mix Render / 2mix Preview だけが使う。
 local Store = dofile(DIR .. "tukonya_render_store.lua")
@@ -324,6 +324,16 @@ function Job:warn(s)
   self.warnings[#self.warnings + 1] = s
   self:log_plain("  警告: " .. tostring(s))
 end
+
+-- v2.11.2: C.replace_file を使い、前の物が消せずに残ったときは完了画面の注意に出す（同期ソフトがつかんでいた等）
+function Job:replace_file(src, dst)
+  local ok, err, leftover = C.replace_file(src, dst)
+  if ok and leftover then
+    self:warn(("前の同じ名前のファイルを消せず「%s」として残りました。新しいファイルは「%s」です。不要なら手で消してください。")
+      :format(leftover, dst))
+  end
+  return ok, err
+end
 function Job:add_produced(p)
   if p and p ~= "" then
     self.produced[#self.produced + 1] = p
@@ -393,6 +403,30 @@ local function path_exists(p)
     if reaper.EnumerateFiles(p, 0) or reaper.EnumerateSubdirectories(p, 0) then return true end
   end
   return false
+end
+
+-- v2.11.2: src の名前を dst に変える。dst に前のファイルがあれば新しい物で置き換える。
+-- mac の os.rename は置き換えられるのでそのまま1回で終わる。Windows の os.rename は置き換えられず失敗する
+-- ので、前のファイルを「dst.tukonya_old」へ退けてから付け替え、うまくいったら退けた物を消す。付け替えに
+-- 失敗したら退けた物を元の名前へ戻す（前の納品物を失わない）。fs は試験用の差し替え。
+-- 戻り値: true（前の物が消せず残ったときは 3つ目にその名前）/ nil, 理由
+function C.replace_file(src, dst, fs)
+  fs = fs or { rename = os.rename, remove = os.remove, exists = reaper.file_exists }
+  local ok, err = fs.rename(src, dst)
+  if ok then return true end
+  if not fs.exists(dst) then return nil, err end
+  local aside = dst .. ".tukonya_old"
+  if fs.exists(aside) then pcall(fs.remove, aside) end   -- 前の回が途中で落ちて残した、このスクリプトの退避物だけ
+  local ok1, err1 = fs.rename(dst, aside)
+  if not ok1 then return nil, err1 end
+  local ok2, err2 = fs.rename(src, dst)
+  if not ok2 then
+    fs.rename(aside, dst)
+    return nil, err2
+  end
+  local okd, gone = pcall(fs.remove, aside)
+  if not (okd and gone) and fs.exists(aside) then return true, nil, aside end   -- 新しい物は置けたが、前の物が残った
+  return true
 end
 
 -- 書き出し先の一覧（RENDER_TARGETS。「;」区切り）と、いま選ばれているアイテム（トラック名と位置）
@@ -2184,9 +2218,8 @@ function Job:passm_derive(fmt, pattern, want)
     if reaper.file_exists(final) then
       -- 本来の名前に古いファイルが残っていた（前回の中断など）。新しいものを優先する
       self:log("本来の名前に前回のファイルが残っていたので置き換える: %s", final)
-      pcall(os.remove, final)
     end
-    local okr, errr = os.rename(written_path, final)
+    local okr, errr = self:replace_file(written_path, final)
     if not okr then
       abort(("書き出したファイルの名前を戻せませんでした（%s → %s: %s）。中断します。"):format(written_path, final, tostring(errr)))
     end
@@ -2195,8 +2228,8 @@ function Job:passm_derive(fmt, pattern, want)
     if ext then
       local g2, w2 = self:secondary(written_path, ext), self:secondary(final, ext)
       if g2 and w2 and g2 ~= w2 and reaper.file_exists(g2) then
-        if reaper.file_exists(w2) then pcall(os.remove, w2) end
-        os.rename(g2, w2)
+        local ok2, err2 = self:replace_file(g2, w2)
+        if not ok2 then self:warn(("副形式の名前を戻せませんでした（%s → %s: %s）"):format(g2, w2, tostring(err2))) end
       end
     end
   end
@@ -2361,7 +2394,7 @@ function Job:render_deliverable(pat)
   -- 副形式を最終的な名前へ改名する（名前は上で解いてある）
   if self.FMT2_EXT and tmp2 and final2 then
     if reaper.file_exists(tmp2) then
-      local okr, errr = os.rename(tmp2, final2)
+      local okr, errr = self:replace_file(tmp2, final2)
       if okr then
         self:log("副形式の名前を変えました: %s → %s", tmp2, final2)
         self:add_produced(final2)
@@ -3091,7 +3124,8 @@ function FLOW.para(j)
     projfile == "" and "(未保存)" or projfile, cfg.SONG_NAME_RULE)
 
   -- 書き出し先の親フォルダ <ベース>
-  local cur_pat = j.restore.pattern
+  -- v2.11.2: Windows で「\」区切りに書かれた書き出しパターンも同じに読む（REAPER は「/」でも同じ所へ書く）
+  local cur_pat = (j.restore.pattern or ""):gsub("\\", "/")
   local base
   if cfg.DELIVERY_BASE and cfg.DELIVERY_BASE ~= "" then
     base = S.resolve_delivery_base(cfg.DELIVERY_BASE, SONG)
@@ -3964,7 +3998,7 @@ function FLOW.hwprint(j)
   j.hw = { targets = targets, moved = moved, unmatched = unmatched, tree = tree_lines,
            bypassed = bypassed_names, dest_ok = dest_ok, carried = carried,
            vol_pan_changed = vol_pan_changed,
-           out_dir = (targets[1] or ""):match("^(.*)/[^/]*$") }
+           out_dir = (targets[1] or ""):match("^(.*)[/\\][^/\\]*$") }
   for _, l in ipairs(tree_lines) do j:log_plain("  " .. l) end
 end
 
@@ -4988,7 +5022,7 @@ function FLOW.mastering(j)
         j.expect_frames, j.expect_tol = nil, nil
         local want = r.want[k]
         if want and got ~= want then
-          local okr, errr = os.rename(got, want)
+          local okr, errr = j:replace_file(got, want)
           if not okr then abort(("書き出したファイルの名前を戻せませんでした（%s → %s: %s）。中断します。"):format(got, want, tostring(errr))) end
           got = want
         end

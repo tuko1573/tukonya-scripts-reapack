@@ -226,10 +226,14 @@ end
 -- ===========================================================================
 -- 3. 取得（OSを触る唯一の関数）
 -- ===========================================================================
+-- v2.11.2: URL は二重引用符で渡す（Windows の cmd.exe は ' を引用符として扱わず、&gid= の & で
+-- コマンドが切れる）。二重引用符は mac の sh でも Windows の cmd.exe でも効くが、その中でも特別な
+-- 意味を持つ文字（" ` $ \ % ! ^ と空白・制御文字）を含む URL は渡さない。呼び出し元は
+-- sheet_export_url が組み立てた URL（英数字と - _ / : ? = & だけ）なので、普段は引っかからない。
 function M.fetch_url(url)
   if not url or url == "" then return nil, "URLが空です" end
-  local esc = url:gsub("'", "'\\''")
-  local h = io.popen("curl -sL --max-time 20 '" .. esc .. "'", "r")
+  if url:find('[%c%s"`%$\\%%!%^<>|]') then return nil, "URLに使えない文字が入っています" end
+  local h = io.popen('curl -sL --max-time 20 "' .. url .. '"', "r")
   if not h then return nil, "curl を起動できません" end
   local body = h:read("a")
   h:close()
@@ -422,10 +426,25 @@ local function file_size(path)
   return size
 end
 
---- dir 内のファイルを列挙（io.popen("ls") のみを使う。ディレクトリだけの
---- 素朴な一覧なので、隠しファイルや特殊文字を含む名前は考慮しない）
+--- dir 内のファイルを列挙。v2.11.2: REAPER の中では reaper.EnumerateFiles を使う（Windows には ls が
+--- 無く、CD イメージが必ず「見つからない」になっていた）。試験では M.enumerate_files に差し替えられる。
+--- REAPER の外（素の Lua の試験）でだけ、従来どおり ls に頼る。
+M.enumerate_files = nil
 local function list_dir(dir)
   local names = {}
+  local R = rawget(_G, "reaper")
+  local enum = M.enumerate_files or (R and R.EnumerateFiles)
+  if enum then
+    enum(dir, -1)   -- 一覧を読み直させる（書き出した直後のファイルを見落とさない）
+    local i = 0
+    while true do
+      local fn = enum(dir, i)
+      if not fn then break end
+      names[#names + 1] = fn
+      i = i + 1
+    end
+    return names
+  end
   local p = io.popen('ls -1 "' .. dir .. '" 2>/dev/null')
   if not p then return names end
   for line in p:lines() do
