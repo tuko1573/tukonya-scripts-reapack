@@ -114,7 +114,8 @@ function M.win_script(start_dir)
     "$d.ShowNewFolderButton = $true",
   }
   if start_dir and start_dir ~= "" then
-    lines[#lines + 1] = "$d.SelectedPath = " .. ps_quote(start_dir)
+    -- 2026-12-02: REAPER から来るパスは「/」区切りのことがある。Windows のフォルダ選択が開けるよう「\」に直す
+    lines[#lines + 1] = "$d.SelectedPath = " .. ps_quote((tostring(start_dir):gsub("/", "\\")))
   end
   -- 手前に出す（REAPER の窓の裏に隠れないように）
   lines[#lines + 1] = "$owner = New-Object System.Windows.Forms.Form"

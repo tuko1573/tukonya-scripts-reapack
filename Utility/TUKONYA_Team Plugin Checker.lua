@@ -1,8 +1,9 @@
 --[[
 @description TUKONYA Team Plugin Checker
 @author tuko
-@version 1.0.1
+@version 1.0.2
 @changelog
+  1.0.2: Windows で「参照…」のフォルダ選択が、今の共有フォルダから開くようにした。
   1.0.1: 初回設定とプロファイル追加を設定タブの中の入力欄に変更。共有フォルダは「参照…」で選べる。
   1.0.0: Team Plugin Checker として汎用化。共有フォルダを利用者が選べるようにし、日本語パッチの更新は別品目に分離。
 @about
