@@ -49,6 +49,18 @@ end
 local function ends_with(s, suf) return #s >= #suf and s:sub(-#suf) == suf end
 M.ends_with = ends_with
 
+-- 2026-12-02: is this fx_ident our meter? Compared with "\" turned into "/" and in lower case, because how Windows
+-- REAPER writes a JSFX fx_ident (separator, case) is not confirmed. Exact file name only: in any subfolder of Effects/
+-- (".../TUKONYA_MixMap_Meter.jsfx") or directly in Effects/ (no folder). Look-alikes ("Other..._Meter.jsfx", ".bak")
+-- are not meters; remove() deletes whatever this accepts.
+local SUFFIX_L = M.SUFFIX:lower()
+local NAME_L = SUFFIX_L:sub(2)
+function M.is_meter(ident)
+  if type(ident) ~= "string" then return false end
+  local s = ident:gsub("\\", "/"):lower()
+  return s == NAME_L or ends_with(s, SUFFIX_L)
+end
+
 function M.new(R)
   R = R or reaper
   local self = { R = R }
@@ -88,7 +100,7 @@ function M.new(R)
     local list = {}
     -- exact file name, in a subfolder ("TUKONYA/...") or directly in Effects/ (ident without a slash)
     walk(tr, function(idx, ident)
-      if ends_with(ident, M.SUFFIX) or ident == M.SUFFIX:sub(2) then list[#list + 1] = idx end
+      if M.is_meter(ident) then list[#list + 1] = idx end
     end)
     return list
   end
@@ -253,7 +265,7 @@ function M.new(R)
         end
         return false
       end
-      return not (ends_with(ident, M.SUFFIX) or ident == M.SUFFIX:sub(2))
+      return not M.is_meter(ident)
     end
     for i = 0, R.TrackFX_GetCount(tr) - 1 do if real(i, 0) then return true end end
     return false

@@ -11,6 +11,13 @@ local FONT_FILES = {
   "/System/Library/Fonts/Hiragino Sans GB.ttc",
   "C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\meiryo.ttc",
 }
+-- 2026-12-02: Windows may live on another drive; look in %WINDIR%\Fonts too (MS Gothic last: on every Japanese Windows)
+do
+  local win = os.getenv("WINDIR") or os.getenv("SystemRoot")
+  if win and win ~= "" then
+    for _, n in ipairs({ "YuGothR.ttc", "meiryo.ttc", "msgothic.ttc" }) do FONT_FILES[#FONT_FILES + 1] = win .. "\\Fonts\\" .. n end
+  end
+end
 
 local function rgba(hex, a)   -- 0xRRGGBB, alpha 0..1 -> 0xRRGGBBAA
   a = a < 0 and 0 or (a > 1 and 1 or a)
@@ -59,7 +66,9 @@ function D.new(ImGui, ctx, model)
     end
   end
   if #fonts == 0 then
-    local ok, font = pcall(ImGui.CreateFont, "Hiragino Sans")
+    local R = rawget(_G, "reaper")
+    local os_name = (R and R.GetOS and R.GetOS()) or ""
+    local ok, font = pcall(ImGui.CreateFont, os_name:find("Win") and "Meiryo" or "Hiragino Sans")
     if ok and font then fonts[1] = font end
   end
   for _, f in ipairs(fonts) do ImGui.Attach(ctx, f) end

@@ -364,6 +364,14 @@
       </metadata>
     </reapack>
     <reapack name="TUKONYA_MixMap.lua" type="script" desc="TUKONYA Mix Map">
+      <version name="1.0.1" author="tuko" time="2026-12-02T12:00:00Z">
+        <changelog><![CDATA[1.0.1: Windows 向けの直し。測るプラグインを、Windows の書き方（「\」区切り・大文字小文字の違い）でも見つけられるようにした。日本語の字体を Windows の Fonts フォルダからも探す。Windows の実機ではまだ確かめていない。]]></changelog>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_MixMap.lua</source>
+        <source file="mixmap/io.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/mixmap/io.lua</source>
+        <source file="mixmap/model.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/mixmap/model.lua</source>
+        <source file="mixmap/draw.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/mixmap/draw.lua</source>
+        <source type="effect" file="TUKONYA_MixMap_Meter.jsfx">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_MixMap_Meter.jsfx</source>
+      </version>
       <version name="1.0.0" author="tuko" time="2026-11-27T12:00:00Z">
         <changelog><![CDATA[初版。各トラックの実際の音を測り、左右×音域×奥行きの部屋に帯域ごとの線で並べて見せる（見るだけ、音には何もしない）。使い方: アクションから「TUKONYA_MixMap」を実行して窓を開き、測りたいトラックやフォルダを選んで「選択トラックに入れる」。再生すると線が動く。横から見た部屋を右クリックすると、その高さで鳴っている上位のトラック名が出る。ReaImGui 0.10 以降が必要。Mac で確認済み、Windows は未確認。]]></changelog>
         <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/9b01c2446e4f074444c06b1381cc4fae1b5fb704/Utility/TUKONYA_MixMap.lua</source>
