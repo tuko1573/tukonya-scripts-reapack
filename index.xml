@@ -150,12 +150,12 @@
     <reapack name="TUKONYA_JP LangPack Updater.lua" type="script" desc="TUKONYA JP LangPack Updater">
       <version name="1.0.1" author="tuko" time="2026-12-02T12:00:00Z">
         <changelog><![CDATA[1.0.1: Mac で古いバックアップ（新しい3つより前の物）が消えずに溜まり続けていたのを直した。]]></changelog>
-        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Language/TUKONYA_JP%20LangPack%20Updater.lua</source>
-        <source main="main" file="TUKONYA_JP LangPack Updater (Install Startup).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Language/TUKONYA_JP%20LangPack%20Updater%20(Install%20Startup).lua</source>
-        <source file="lib/jlu_langpack.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Language/lib/jlu_langpack.lua</source>
-        <source file="lib/jlu_startup.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Language/lib/jlu_startup.lua</source>
-        <source file="lib/jlu_util.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Language/lib/jlu_util.lua</source>
-        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Language/README.md</source>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/c9353f037a3b36dbdce91702d7da0dcf25edeae0/Language/TUKONYA_JP%20LangPack%20Updater.lua</source>
+        <source main="main" file="TUKONYA_JP LangPack Updater (Install Startup).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/c9353f037a3b36dbdce91702d7da0dcf25edeae0/Language/TUKONYA_JP%20LangPack%20Updater%20(Install%20Startup).lua</source>
+        <source file="lib/jlu_langpack.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/c9353f037a3b36dbdce91702d7da0dcf25edeae0/Language/lib/jlu_langpack.lua</source>
+        <source file="lib/jlu_startup.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/c9353f037a3b36dbdce91702d7da0dcf25edeae0/Language/lib/jlu_startup.lua</source>
+        <source file="lib/jlu_util.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/c9353f037a3b36dbdce91702d7da0dcf25edeae0/Language/lib/jlu_util.lua</source>
+        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/c9353f037a3b36dbdce91702d7da0dcf25edeae0/Language/README.md</source>
       </version>
       <version name="1.0.0" author="tuko" time="2026-09-24T00:00:00Z">
         <changelog><![CDATA[1.0.0: REAPERの日本語パッチ（Japanese_add_SWS_kb_edit）を起動時に1日1回確認して最新に保つ。別の日本語パッチを使っている人はこの配布元のものに切り替える（元のファイルは残す）。英語のまま使っている人には何もしない。]]></changelog>
