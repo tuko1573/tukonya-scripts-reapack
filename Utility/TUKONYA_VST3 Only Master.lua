@@ -130,7 +130,14 @@ local function remember_ignored(fx) ignored_names[fx.name] = true end
 -- ============================================================
 -- 差し替え
 -- ============================================================
-local function swap(master, off, known)
+-- 窓（はい／いいえ・候補の番号）を閉じたあと、見張っていた「MASTER」トラックが同じプロジェクトにまだあるか。
+-- 窓のあいだに別のスクリプトや操作でトラックが消えた・タブが替わったときは、何もせずにこの回を見送る。
+local function still_there(proj, master)
+  return reaper.EnumProjects(-1) == proj and reaper.ValidatePtr2(proj, master, "MediaTrack*")
+end
+
+--- @return true=差し替えた / false=差し替えなかった（「いいえ」と同じに覚える）/ nil=見送り（覚えない）
+local function swap(proj, master, off, known)
   local cands, how = C.find_vst3_candidates(off.name, installed_fx())
   if #cands == 0 then
     notify(("VST3版が見つかりませんでした。そのままにします。\n\n%s"):format(off.name))
@@ -139,12 +146,13 @@ local function swap(master, off, known)
   local k = 1
   if #cands > 1 then
     k = pick(cands)
+    if not still_there(proj, master) then return nil end
     if not k then return false end
   end
   local target = cands[k].name
 
   local idx = index_of_guid(master, off.guid)
-  if not idx then return false end -- もう無い（消された・戻された）
+  if not idx then return nil end -- もう無い（消された・戻された）。名前は覚えない
   local enabled = reaper.TrackFX_GetEnabled(master, idx)
 
   reaper.Undo_BeginBlock2(0)
@@ -154,10 +162,15 @@ local function swap(master, off, known)
     notify(("VST3版を入れられませんでした。そのままにします。\n\n%s"):format(target))
     return false
   end
-  known[reaper.TrackFX_GetFXGUID(master, newidx)] = true
+  local newguid = reaper.TrackFX_GetFXGUID(master, newidx)   -- 入れた直後に覚える（消したあとに番号から読み直さない）
+  known[newguid] = true
   local oldidx = index_of_guid(master, off.guid)
   if oldidx then reaper.TrackFX_Delete(master, oldidx) end
-  local ni = index_of_guid(master, reaper.TrackFX_GetFXGUID(master, newidx)) or newidx
+  local ni = index_of_guid(master, newguid)
+  if not ni then
+    reaper.Undo_EndBlock2(0, TITLE .. ": 差し替え失敗", -1)
+    return false
+  end
   reaper.TrackFX_SetEnabled(master, ni, enabled)
   reaper.Undo_EndBlock2(0, TITLE .. ": " .. off.name .. " → " .. target, -1)
   return true
@@ -190,8 +203,11 @@ local function check_once()
       "VST3版に差し替えますか？\n" ..
       "（「いいえ」を選んだ場合は差し替えません。今立ち上がっているプロジェクトが閉じられるまで、" ..
       "同名プラグインは確認を行いません）"):format(off.name))
+    if not still_there(proj, master) then return end   -- 窓のあいだにトラックが消えた・タブが替わった: この回は見送る
     if yes then
-      if not swap(master, off, known) then remember_ignored(off) end
+      local r = swap(proj, master, off, known)
+      if r == nil then return end
+      if r == false then remember_ignored(off) end
     else
       remember_ignored(off)
     end

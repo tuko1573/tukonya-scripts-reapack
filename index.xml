@@ -268,6 +268,16 @@
       </metadata>
     </reapack>
     <reapack name="TUKONYA_VST3 Only Master.lua" type="script" desc="TUKONYA VST3 Only Master">
+      <version name="1.0.1" author="tuko" time="2026-12-03T12:00:00Z">
+        <changelog><![CDATA[1.0.1: 差し替えを聞く窓が出ている間にトラックを消したりプロジェクトのタブを切り替えたりすると、「VST3版が見つかりません」と誤って出たり、別のプロジェクトを書き換えたりすることがあったのを直した。その場合は何もせず、次にまた挿さったときに聞き直す。]]></changelog>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_VST3%20Only%20Master.lua</source>
+        <source main="main" file="TUKONYA_VST3 Only Master (Install Startup).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_VST3%20Only%20Master%20(Install%20Startup).lua</source>
+        <source main="main" file="TUKONYA_VST3 Only Master (Uninstall Startup).lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_VST3%20Only%20Master%20(Uninstall%20Startup).lua</source>
+        <source file="lib/vom_core.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/vom_core.lua</source>
+        <source file="lib/vom_normalize.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/vom_normalize.lua</source>
+        <source file="lib/vom_startup.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/lib/vom_startup.lua</source>
+        <source file="README_VST3OnlyMaster.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/README_VST3OnlyMaster.md</source>
+      </version>
       <version name="1.0.0" author="tuko" time="2026-09-24T14:00:00Z">
         <changelog><![CDATA[初版。「MASTER」トラックを常に監視し、VST3以外のプラグインがインサートされた時に警告して、同名のVST3版があればその場で置き換える。ReaInsertは対象外。(Install Startup) を1回実行するとREAPER起動時に自動で始まる。REAPER 7 が必要。SWS・ReaImGui は不要。]]></changelog>
         <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/9b01c2446e4f074444c06b1381cc4fae1b5fb704/Utility/TUKONYA_VST3%20Only%20Master.lua</source>
