@@ -23,7 +23,7 @@
 local DIR = debug.getinfo(1, "S").source:match("@(.*[/\\])") or ""
 local S = dofile(DIR .. "tukonya_render_settings.lua")
 
-local C = { DIR = DIR, Settings = S, VERSION = "2.11.2" }
+local C = { DIR = DIR, Settings = S, VERSION = "2.11.3" }
 
 -- v2.10.0: 書き出し番号（Store）と SWS スナップショット（Snapshot）。どちらも2mix Render / 2mix Preview だけが使う。
 local Store = dofile(DIR .. "tukonya_render_store.lua")
@@ -44,6 +44,15 @@ local function abort(msg)
   error({ tukonya_abort = tostring(msg) }, 0)
 end
 C.abort = abort
+
+-- v2.11.3: 画面の更新止め（PreventUIRefresh）を一時だけ外して fn を走らせ、途中で止まっても必ず掛け直す。
+-- 掛け直しが飛ぶと、最後の PreventUIRefresh(-1) で数が合わなくなる（Gemini 監査 2026-12-02）。止まった理由はそのまま上へ渡す。
+local function with_ui_shown(fn)
+  reaper.PreventUIRefresh(-1)
+  local ok, e = pcall(fn)
+  reaper.PreventUIRefresh(1)
+  if not ok then error(e, 0) end
+end
 
 -- ===========================================================================
 -- 小物
@@ -1911,9 +1920,7 @@ function Job:hardware_pass(pattern, keep)
   if not keep and wav and not reaper.file_exists(wav) then self.temp_files[#self.temp_files + 1] = wav end
   self:log("ハード通し（実時間）: %s", tostring(wav))
   local before2 = guid_set_of_all_tracks()
-  reaper.PreventUIRefresh(-1)  -- 進捗を見せる
-  self:render(wav)
-  reaper.PreventUIRefresh(1)
+  with_ui_shown(function() self:render(wav) end)  -- 進捗を見せる
 
   local p2, added2 = nil, {}
   for i = 0, reaper.CountTracks(0) - 1 do
@@ -3797,9 +3804,9 @@ function FLOW.hwprint(j)
   local before = guid_set_of_all_tracks()
   local t0 = clock()
   -- [試験用の注入点 hwprint]
-  reaper.PreventUIRefresh(-1)     -- 実時間レンダーの進み具合を見せる
-  reaper.Main_OnCommand(42230, 0) -- 直近のレンダー設定でレンダー（ダイアログ自動クローズ）
-  reaper.PreventUIRefresh(1)
+  with_ui_shown(function()         -- 実時間レンダーの進み具合を見せる
+    reaper.Main_OnCommand(42230, 0) -- 直近のレンダー設定でレンダー（ダイアログ自動クローズ）
+  end)
   j:log("パス完了（%.2f 秒）: %d 本", clock() - t0, #targets)
 
   local added = {}
@@ -4525,10 +4532,10 @@ function Job:mst_close_tab()
   local f = io.open(empty, "w")
   if f then f:write('<REAPER_PROJECT 0.1 "7.0" 0\n>\n'); f:close() end
   self.temp_files[#self.temp_files + 1] = empty
-  reaper.PreventUIRefresh(-1)
-  reaper.Main_openProject("noprompt:template:" .. empty)
-  reaper.Main_OnCommand(40860, 0)   -- Close current project tab
-  reaper.PreventUIRefresh(1)
+  with_ui_shown(function()
+    reaper.Main_openProject("noprompt:template:" .. empty)
+    reaper.Main_OnCommand(40860, 0)   -- Close current project tab
+  end)
   if self.PROJ_A and reaper.ValidatePtr(self.PROJ_A, "ReaProject*") then
     reaper.SelectProjectInstance(self.PROJ_A)
   end
@@ -5067,9 +5074,9 @@ function FLOW.mastering(j)
     local rm_vol = rmaster and reaper.GetMediaTrackInfo_Value(rmaster, "D_VOL") or 1.0
     local rm_pan = rmaster and reaper.GetMediaTrackInfo_Value(rmaster, "D_PAN") or 0.0
 
-    reaper.PreventUIRefresh(-1)
-    reaper.Main_OnCommand(40859, 0)   -- New project tab
-    reaper.PreventUIRefresh(1)
+    with_ui_shown(function()
+      reaper.Main_OnCommand(40859, 0)   -- New project tab
+    end)
     local projB = reaper.EnumProjects(-1)
     if not projB or projB == projA then abort("DDP 用の新しいプロジェクトタブを開けませんでした。中断します。") end
     j.DDP_PROJ = projB
@@ -5378,7 +5385,12 @@ function C.run(cfg)
     flow(j)
   end)
 
-  cleanup(j)
+  -- v2.11.3: 後片付けが途中でエラーになっても、最後の PreventUIRefresh(-1) と Undo_EndBlock まで必ず進む。
+  -- 書き出しの成否（pok）は変えない（成功した書き出しのファイルを「途中まで」として消さないため）。REFERENCE には入れない。
+  local clean_ok, clean_err = pcall(cleanup, j)
+  if not clean_ok then
+    pcall(function() j:warn("後片付けの途中でエラーが出ました。トラックの状態（ミュート・ソロなど）が書き出し前と違っていないか確かめてください: " .. tostring(clean_err)) end)
+  end
   -- v2.10.0（2mix Render / 2mix Preview だけ）: 失敗・中断した回は、その回が作ったファイルを片付ける（番号は進めない）。
   -- 成功した回だけ、番号を確定する（この曲で書き出しに成功した回数）。
   local numbered = (cfg.TAB == "mix2" or cfg.TAB == "preview") and j.run_no ~= nil
@@ -5397,7 +5409,7 @@ function C.run(cfg)
   end
   -- v2.11.0: 「REFERENCE に入れる」。成功した回だけ、後片付け（ミュートの戻しなど）のあと・Undo ブロックの中で置く。
   -- 失敗しても書き出しの結果は変えない（注意を1行出すだけ）。
-  if numbered and pok and j.outputs_verified and cfg.REF_ON == true then
+  if numbered and pok and clean_ok and j.outputs_verified and cfg.REF_ON == true then
     local fok, ferr = pcall(function() j:ref_place() end)
     if not fok then j:warn("REFERENCE に入れる途中でエラーが出ました（書き出したファイルはそのままです）: " .. tostring(ferr)) end
   end
