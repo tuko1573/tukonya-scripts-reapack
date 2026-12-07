@@ -52,6 +52,7 @@ local hooks = {
   pick = function(id) io_.pick(id) end,                     -- a row of the name list
   insert = function() return io_.insert() end,
   remove = function() return io_.remove() end,
+  insert_self = function() return io_.insert_self() end,
 }
 
 local last = r.time_precise()

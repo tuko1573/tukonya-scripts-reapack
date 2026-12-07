@@ -22,6 +22,9 @@ end
 M.SLOT_PARAM = 0                                         -- slider1 = slot
 M.ROLE_PARAM = 1                                         -- slider2 = role: 0 = end of chain ("post"), 1 = head of a folder ("pre")
 M.BUS_METERS = false                                     -- 2026-11-18: folders get no pre/post meters (true = the P1/P4 bus meters)
+M.KEEP_LAST = true                                       -- 2026-12-07: move the "post" meter back to the end of the chain
+M.KEEP_DESC = "mix-map: 測るプラグインを末尾へ"
+M.MOVE_END_OFFSET = 0     -- dest of TrackFX_CopyToTrack(is_move) for "last" = count - 1 + this (confirmed on MBP REAPER)
 M.BASE0, M.STRIDE, M.MAXSLOT = 1024, 512, 255
 -- masking grids (RMS 50 ms, fixed): after the slot table, 256 numbers per slot, cell = (band-1)*17 + (position-1)
 M.MBASE, M.MSTRIDE = M.BASE0 + (M.MAXSLOT + 1) * M.STRIDE, 256
@@ -221,14 +224,95 @@ function M.new(R)
     return #changes
   end
 
+  -- ---------------------------------------------------------------- keep the "post" meter last (2026-12-07)
+  -- A plugin added after the meter is not measured, so while the window is open the meter is moved back to the end
+  -- of the chain (TrackFX_CopyToTrack is_move keeps the instance). The move always makes one undo entry, so:
+  --  * nothing moves while there is something to redo (the user is walking the history; moving would cut the redo
+  --    branch and an undone move would be redone at once),
+  --  * a move made right after one new user entry is paired with it, and one Ctrl+Z / Ctrl+Shift+Z takes both
+  --    (house pattern from reaper/chain-link cl_core.lua; ai-tools skill reaper-cross-track-link §2).
+  -- Only top-level role-0 meters move (a meter put inside a container, or a folder's "pre" meter, measures where it is).
+  local hist = { last = nil, pairs = {} }   -- last = undo position seen; pairs[our entry index] = the user's entry below it
+  local function undo_pos()
+    if not (R.Undo_GetCurEntry and R.Undo_GetEntryDesc and R.Undo_GetEntryTime) then return nil end
+    local cur = R.Undo_GetCurEntry(0)
+    return { cur = cur, desc = R.Undo_GetEntryDesc(0, cur), time = R.Undo_GetEntryTime(0, cur) }
+  end
+  local function redo_pending()
+    if not R.Undo_CanRedo2 then return true end            -- cannot tell: never move
+    local d = R.Undo_CanRedo2(0)
+    return d ~= nil and d ~= ""
+  end
+
+  -- on a state change: chain an undo/redo that crossed one of our moves; returns chained, fresh (exactly one new
+  -- user entry on top of the history since the last look, so a move now may be paired with it)
+  local function history_step()
+    local u, prev = undo_pos(), hist.last
+    if not u then return false, false end
+    local chained = false
+    if prev then
+      local p = hist.pairs[prev.cur]
+      if u.cur == prev.cur - 1 and prev.desc == M.KEEP_DESC and p and p.desc == u.desc and p.time == u.time then
+        R.Undo_DoUndo2(0); chained = true
+      elseif u.cur == prev.cur + 1 and u.desc ~= M.KEEP_DESC and R.Undo_CanRedo2 and R.Undo_CanRedo2(0) == M.KEEP_DESC then
+        local q = hist.pairs[u.cur + 1]
+        if q and q.desc == u.desc and q.time == u.time then R.Undo_DoRedo2(0); chained = true end
+      end
+    end
+    if chained then u = undo_pos(); self.chained = (self.chained or 0) + 1 end
+    -- exactly one new entry (cur + 1; or the same index with a new entry when the history is full)
+    local fresh = not chained and prev ~= nil and u.desc ~= M.KEEP_DESC and not redo_pending()
+                  and (u.cur == prev.cur + 1 or (u.cur == prev.cur and (u.desc ~= prev.desc or u.time ~= prev.time)))
+    hist.last = u
+    return chained, fresh
+  end
+
+  -- move every misplaced "post" meter to the end in ONE undo block; returns how many moved
+  function self.keep_last(fresh)
+    if not M.KEEP_LAST or not R.TrackFX_CopyToTrack or not undo_pos() or redo_pending() then return 0 end  -- old REAPER: no pairing, no move
+    if R.GetPlayState and (R.GetPlayState() & 4) ~= 0 then return 0 end      -- recording: leave the chains alone
+    local todo = {}
+    for _, e in ipairs(nodes) do
+      local m = e.marker
+      if m and m.fx < 0x2000000 then
+        local after = false                               -- a real FX after it (another meter after it does not count)
+        for k = m.fx + 1, R.TrackFX_GetCount(e.tr) - 1 do
+          local ok, ident = R.TrackFX_GetNamedConfigParm(e.tr, k, "fx_ident")
+          if ok and not M.is_meter(ident) then after = true; break end
+        end
+        if after then todo[#todo + 1] = m end
+      end
+    end
+    if #todo == 0 then return 0 end
+    local partner = fresh and undo_pos() or nil
+    if partner and type(partner.desc) == "string" and partner.desc:find("^mix%-map:") then partner = nil end  -- pair only a user entry
+    R.Undo_BeginBlock()
+    for _, m in ipairs(todo) do
+      R.TrackFX_CopyToTrack(m.tr, m.fx, m.tr, R.TrackFX_GetCount(m.tr) - 1 + M.MOVE_END_OFFSET, true)
+    end
+    R.Undo_EndBlock(M.KEEP_DESC, -1)
+    local ours = undo_pos()
+    if ours and partner and ours.desc == M.KEEP_DESC and ours.cur == partner.cur + 1 then hist.pairs[ours.cur] = partner end
+    needScan = true
+    self.moved = (self.moved or 0) + #todo
+    return #todo
+  end
+
   -- called every frame: rescan when the project changed or every second
+  local lastProj
   function self.tick(now)
+    local proj = R.EnumProjects and R.EnumProjects(-1) or nil
+    if proj ~= lastProj then lastProj = proj; hist.last = nil; hist.pairs = {}; needScan = true end   -- another project tab: start over
     local cnt = R.GetProjectStateChangeCount(0)
     if needScan or cnt ~= lastCount or now - lastScan >= 1.0 then
+      local fresh = false
+      if cnt ~= lastCount or hist.last == nil then _, fresh = history_step() end
       lastScan, lastCount = now, cnt
       self.scan()
       self.renumber()
-      lastCount = R.GetProjectStateChangeCount(0)    -- our own renumber must not trigger another scan
+      if self.keep_last(fresh) > 0 then self.scan() end
+      lastCount = R.GetProjectStateChangeCount(0)    -- our own writes must not trigger another scan
+      hist.last = undo_pos() or hist.last
       return true
     end
     return false
@@ -437,6 +521,91 @@ function M.new(R)
     return removed
   end
 
+  -- 2026-12-07 the user (案A, the "sabi" scene): measure the selected track's OWN output as one line, after its own FX.
+  -- A selected folder gets a "post" meter at the end of its chain; the meters of every track below it (exact match, any
+  -- depth), its own "pre" meter and its group mark are removed, because a folder with anything measured below it is drawn
+  -- from the children only (model.lua 0b). The window says how many were removed; one Ctrl+Z puts them back.
+  -- A plain track just gets its "post" meter (same as insert()). returns added, removed, failed
+  function self.insert_self()
+    self.scan()
+    local sel, under = selected_tracks(), {}
+    local function mark_under(g, depth)
+      if depth > 64 then return end
+      for _, c in ipairs(children_of(g)) do under[c.guid] = c; if c.folder then mark_under(c.guid, depth + 1) end end
+    end
+    for _, tr in ipairs(sel) do
+      local e = allinfo[guid_of(tr)]
+      if e and e.folder then mark_under(e.guid, 0) end
+    end
+    local add, wipe, prefx, unmark, boxed = {}, {}, {}, {}, {}
+    for _, tr in ipairs(sel) do
+      local e = allinfo[guid_of(tr)]
+      if e and not under[e.guid] then
+        local top, inbox = false, false                     -- a "post" meter in the top-level chain / one inside a container
+        for _, idx in ipairs(meters_on(tr)) do
+          if idx >= 0x2000000 then inbox = true elseif read_role(tr, idx) == 0 then top = true end
+        end
+        if not top then add[#add + 1] = tr end
+        if inbox then boxed[#boxed + 1] = tr end
+        if e.folder then
+          if mark_of(tr) then unmark[#unmark + 1] = tr end
+          if roles_on(tr)[1] then prefx[#prefx + 1] = tr end
+        end
+      end
+    end
+    for _, c in pairs(under) do if #meters_on(c.tr) > 0 then wipe[#wipe + 1] = c.tr end end
+    local mv = {}
+    for _, tr in ipairs(sel) do
+      local e = allinfo[guid_of(tr)]
+      if e and e.marker and e.marker.fx < R.TrackFX_GetCount(tr) - 1 and R.TrackFX_CopyToTrack and not under[e.guid] then mv[#mv + 1] = tr end
+    end
+    if #add == 0 and #wipe == 0 and #prefx == 0 and #unmark == 0 and #mv == 0 and #boxed == 0 then return 0, 0, 0 end
+    local used = {}
+    for _, m in ipairs(markers) do if m.slot >= 0 then used[m.slot] = true end end
+    local function free() for s = 0, M.MAXSLOT do if not used[s] then used[s] = true; return s end end end
+    local added, removed, failed = 0, 0, 0
+    local function delete_meters(tr, only_role)
+      for _ = 1, 64 do
+        local hi
+        for _, idx in ipairs(meters_on(tr)) do                -- re-scan after each delete: addresses shift
+          local want = only_role == "boxed" and idx >= 0x2000000 or only_role == nil or (only_role ~= "boxed" and read_role(tr, idx) == only_role)
+          if want and (not hi or idx > hi) then hi = idx end
+        end
+        if not hi then return end
+        R.TrackFX_Delete(tr, hi); removed = removed + 1
+      end
+    end
+    R.Undo_BeginBlock()
+    -- add first: if the meter cannot be loaded, nothing is removed (no undo trick needed). A missing slot number is
+    -- left to renumber() (-1 is repaired on the next tick).
+    for _, tr in ipairs(add) do
+      local idx = M.add_meter(R, tr, -1000 - R.TrackFX_GetCount(tr))
+      if idx and idx >= 0 then
+        local s = free()
+        if s then R.TrackFX_SetParam(tr, idx, M.SLOT_PARAM, s) end
+        added = added + 1
+      else failed = failed + 1 end
+    end
+    if failed > 0 then
+      R.Undo_EndBlock("mix-map: このトラックの出音を測る", -1)
+      needScan = true
+      return added, 0, failed
+    end
+    for _, tr in ipairs(wipe) do delete_meters(tr, nil) end
+    for _, tr in ipairs(prefx) do delete_meters(tr, 1) end
+    for _, tr in ipairs(boxed) do delete_meters(tr, "boxed") end
+    for _, tr in ipairs(unmark) do R.GetSetMediaTrackInfo_String(tr, M.GROUP_KEY, "", true) end
+    for _, tr in ipairs(mv) do                           -- an existing "post" meter with FX after it: to the end, same entry
+      for _, idx in ipairs(meters_on(tr)) do
+        local last = R.TrackFX_GetCount(tr) - 1
+        if idx < last and read_role(tr, idx) == 0 then R.TrackFX_CopyToTrack(tr, idx, tr, last + M.MOVE_END_OFFSET, true); added = added + 1; break end
+      end
+    end
+    R.Undo_EndBlock("mix-map: このトラックの出音を測る", -1)
+    needScan = true
+    return added, removed, failed
+  end
+
   -- ---------------------------------------------------------------- per-frame reading
   -- is the folder shown open in the mixer (children visible)? true / false, nil when unreadable
   local function read_mixer_open(tr)
@@ -611,18 +780,62 @@ function M.new(R)
     return { sel = selg, tracks = list, running = running, pos = pos, proj = proj }
   end
 
+  -- 2026-12-07 the user「Reaper側でスクロールが行われないので画面外で選択された状態になりがち」: after a selection from the
+  -- window, scroll the arrange and the mixer to the track, only when it is out of view (MBP REAPER 7.83: action 40913
+  -- leaves a track in view alone; neither makes an undo point or dirties the project). The mixer's strip area is the widest
+  -- visible window of class REAPERMCPDisplay (js_ReaScriptAPI; the narrow one is the master section); I_MCPX is relative
+  -- to it. Without js_ReaScriptAPI only a strip left of the view is scrolled to.
+  local function mixer_width()
+    if not (R.JS_Window_ListAllTop and R.JS_Window_ListAllChild and R.JS_Window_GetClassName and R.JS_Window_GetClientSize) then return nil end
+    local best
+    local _, tops = R.JS_Window_ListAllTop()
+    for a in (tops or ""):gmatch("[^,]+") do
+      local top = tonumber(a) and R.JS_Window_HandleFromAddress(tonumber(a))
+      local kids
+      if top then _, kids = R.JS_Window_ListAllChild(top) end
+      for b in (kids or ""):gmatch("[^,]+") do
+        local c = tonumber(b) and R.JS_Window_HandleFromAddress(tonumber(b))
+        if c and R.JS_Window_GetClassName(c) == "REAPERMCPDisplay" and (not R.JS_Window_IsVisible or R.JS_Window_IsVisible(c)) then
+          local _, w = R.JS_Window_GetClientSize(c)
+          if w and w > 0 and (not best or w > best) then best = w end
+        end
+      end
+    end
+    return best
+  end
+  local function reveal(tr)
+    if R.Main_OnCommand then R.Main_OnCommand(40913, 0) end          -- Track: Vertical scroll selected tracks into view
+    if R.SetMixerScroll then
+      -- a track hidden in a closed mixer folder has no strip (width 0): use the nearest folder above that has one
+      for _ = 1, 64 do
+        local par = R.GetMediaTrackInfo_Value(tr, "I_MCPW") <= 0 and R.GetParentTrack and R.GetParentTrack(tr)
+        if not par then break end
+        tr = par
+      end
+      local x, w = R.GetMediaTrackInfo_Value(tr, "I_MCPX"), R.GetMediaTrackInfo_Value(tr, "I_MCPW")
+      local W = (x >= 0) and mixer_width() or nil
+      if x >= 0 and not W and R.my_getViewport then   -- no js_ReaScriptAPI: the screen width is the most the mixer can show
+        local l, _, r = R.my_getViewport(0, 0, 0, 0, 0, 0, 0, 0, true)
+        if l and r and r > l then W = r - l end
+      end
+      if x < 0 or (W and x + w > W) then R.SetMixerScroll(tr) end
+    end
+  end
+  self.reveal = reveal
+
   -- click on a row of the name list: select exactly that track (by pointer, so equal names are no problem); never a toggle
   function self.pick(guid)
     local e = nodeByGuid[guid]
     if not e or not R.ValidatePtr2(0, e.tr, "MediaTrack*") then return end
     R.SetOnlyTrackSelected(e.tr)
+    reveal(e.tr)
   end
 
   -- click on a list row: select that track (click again on the selected one = deselect)
   function self.select(guid, selected)
     local e = nodeByGuid[guid]
     if not e or not R.ValidatePtr2(0, e.tr, "MediaTrack*") then return end
-    if selected then R.SetTrackSelected(e.tr, false) else R.SetOnlyTrackSelected(e.tr) end
+    if selected then R.SetTrackSelected(e.tr, false) else R.SetOnlyTrackSelected(e.tr); reveal(e.tr) end
   end
 
   -- ---------------------------------------------------------------- gmem header / settings

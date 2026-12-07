@@ -436,6 +436,14 @@
       </metadata>
     </reapack>
     <reapack name="TUKONYA_MixMap.lua" type="script" desc="TUKONYA Mix Map">
+      <version name="1.0.2" author="tuko" time="2026-12-07T12:00:00Z">
+        <changelog><![CDATA[1.0.2: 測るプラグインが、後からプラグインを足しても自動でトラックの一番下へ動く（Ctrl+Z 1回で足した物と一緒に戻る）。新しいボタン「このトラックの出音を測る」: フォルダ自身の FX 後の音を1本の線で測る（中のトラックの測る物は外す）。Mix Map でトラックを選ぶと、REAPER のトラック一覧とミキサーがそのトラックまでスクロールする。]]></changelog>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_MixMap.lua</source>
+        <source file="mixmap/io.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/mixmap/io.lua</source>
+        <source file="mixmap/model.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/mixmap/model.lua</source>
+        <source file="mixmap/draw.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/mixmap/draw.lua</source>
+        <source type="effect" file="TUKONYA_MixMap_Meter.jsfx">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_MixMap_Meter.jsfx</source>
+      </version>
       <version name="1.0.1" author="tuko" time="2026-12-02T12:00:00Z">
         <changelog><![CDATA[1.0.1: Windows 向けの直し。測るプラグインを、Windows の書き方（「\」区切り・大文字小文字の違い）でも見つけられるようにした。日本語の字体を Windows の Fonts フォルダからも探す。Windows の実機ではまだ確かめていない。]]></changelog>
         <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/37a462bfbfd63daffa9cc11e2564599e282f75c6/Utility/TUKONYA_MixMap.lua</source>

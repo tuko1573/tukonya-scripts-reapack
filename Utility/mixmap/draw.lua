@@ -363,6 +363,14 @@ function D.new(ImGui, ctx, model)
         or ("%d 本に入れました%s"):format(added, failed > 0 and ("（%d 本は入れられませんでした）"):format(failed) or "")
       self.statusAt = os.time()
     end
+    if hooks.insert_self and ImGui.Button(ctx, "このトラックの出音を測る", bw, 0) then
+      local added, removed, failed = hooks.insert_self()
+      self.status = added == 0 and removed == 0 and failed == 0 and "選択トラックの出音は、もう測っています（または選択がありません）。"
+        or failed > 0 and "測るプラグインを入れられなかったので、中のトラックの物は外していません。"
+        or removed > 0 and ("出音を1本で測ります（中のトラックから %d 個外しました。Ctrl+Z で戻せます）"):format(removed)
+        or "出音を1本で測ります"
+      self.statusAt = os.time()
+    end
     if ImGui.Button(ctx, "選択トラックから外す", bw, 0) then
       local n = hooks.remove()
       self.status = n == 0 and "選択トラックには、測るプラグインがありません。" or ("測るプラグインを %d 個外しました（Ctrl+Z で戻せます）"):format(n)
