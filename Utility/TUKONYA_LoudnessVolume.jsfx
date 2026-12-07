@@ -1,0 +1,143 @@
+desc:TUKONYA Loudness Volume
+//tags: monitor volume loudness
+//author: Tukonya
+// Monitoring FX volume knob with equal-loudness compensation.
+// Compensation = ISO 226:2003 contour difference between 80 phon and (80 - attenuation) phon,
+// normalised at 1 kHz. Fitted with 5 biquads (2 low shelves, 2 peaks, 1 high shelf) whose gains come
+// from a table per 5 dB of attenuation, one fitted set per sample-rate range (errors below).
+// Below 40 Hz the boost stays between the 40 Hz value and the ISO value. Processes channels 1/2.
+// "Active" switches the attenuation on and off with the same 30 ms smoothing as the knob
+// (FX bypass clicks: measured 2026-12-07). Off and settled = sample-identical passthrough.
+// Prior art: mda Loudness (Link mode), IoSR-Surrey iso226.m.
+
+slider1:vol_db=0<-60,0,0.1>Volume (dB)
+slider2:depth=100<0,100,1>Depth (%)
+slider3:active=1<0,1,1{Off,On}>Active
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+ATT_MAX = 50;   // compensation stops growing below 30 phon (ISO 226 validity)
+SMOOTH = 1 - exp(-1 / (0.03 * srate)); // ~30 ms
+UPDATE_EVERY = 16;
+NSEC = 5;
+
+// memory: coefficient blocks 0..49 (10 per section), filter state 100..119, shapes 300..329, gain tables 400..499
+// section shapes: kind (0 low shelf, 1 high shelf, 2 peak), frequency, Q; gain table per 5 dB of attenuation
+// two fitted sets: up to 60 kHz sample rate (fitted at 44.1/48 kHz) and above (fitted at 88.2/96/192 kHz)
+KIND = 300; FREQ = 310; QV = 320; TAB = 400;   // TAB: 20 rows x 5
+function row(i a b c d e) ( TAB[i*5] = a; TAB[i*5+1] = b; TAB[i*5+2] = c; TAB[i*5+3] = d; TAB[i*5+4] = e; );
+// sample rate <= 60 kHz: max error 0.29 dB (40 Hz-12.5 kHz)
+  KIND[0+0] = 0; FREQ[0+0] = 53.16; QV[0+0] = 0.6458;
+  KIND[0+1] = 0; FREQ[0+1] = 204.46; QV[0+1] = 0.4726;
+  KIND[0+2] = 2; FREQ[0+2] = 1861.43; QV[0+2] = 0.5514;
+  KIND[0+3] = 2; FREQ[0+3] = 4769.42; QV[0+3] = 1.2976;
+  KIND[0+4] = 1; FREQ[0+4] = 10993.43; QV[0+4] = 0.8346;
+  row(0+0, 0.09901, 0.38852, -0.03089, -0.01909, 0.22554);
+  row(0+1, 0.10014, 0.38699, -0.03114, -0.01952, 0.22460);
+  row(0+2, 0.10156, 0.38514, -0.03147, -0.02006, 0.22355);
+  row(0+3, 0.10339, 0.38286, -0.03190, -0.02074, 0.22225);
+  row(0+4, 0.10567, 0.38001, -0.03243, -0.02156, 0.22056);
+  row(0+5, 0.10857, 0.37638, -0.03306, -0.02259, 0.21829);
+  row(0+6, 0.11222, 0.37174, -0.03380, -0.02384, 0.21523);
+  row(0+7, 0.11685, 0.36572, -0.03465, -0.02538, 0.21109);
+  row(0+8, 0.12273, 0.35787, -0.03562, -0.02727, 0.20554);
+  row(0+9, 0.13021, 0.34753, -0.03670, -0.02963, 0.19817);
+// sample rate > 60 kHz: max error 0.34 dB at 88.2/96 kHz, 0.48 dB at 192 kHz
+  KIND[5+0] = 0; FREQ[5+0] = 89.20; QV[5+0] = 0.4239;
+  KIND[5+1] = 0; FREQ[5+1] = 383.52; QV[5+1] = 0.6125;
+  KIND[5+2] = 2; FREQ[5+2] = 1715.32; QV[5+2] = 0.9916;
+  KIND[5+3] = 2; FREQ[5+3] = 4458.67; QV[5+3] = 0.8493;
+  KIND[5+4] = 1; FREQ[5+4] = 12032.59; QV[5+4] = 0.8583;
+  row(10+0, 0.41442, 0.12552, -0.02810, -0.02077, 0.30858);
+  row(10+1, 0.41539, 0.12399, -0.02812, -0.02146, 0.30726);
+  row(10+2, 0.41687, 0.12197, -0.02810, -0.02241, 0.30557);
+  row(10+3, 0.41890, 0.11935, -0.02807, -0.02360, 0.30325);
+  row(10+4, 0.42153, 0.11604, -0.02806, -0.02505, 0.30002);
+  row(10+5, 0.42485, 0.11189, -0.02810, -0.02675, 0.29565);
+  row(10+6, 0.42892, 0.10671, -0.02821, -0.02870, 0.28994);
+  row(10+7, 0.43388, 0.10024, -0.02843, -0.03091, 0.28276);
+  row(10+8, 0.43982, 0.09215, -0.02881, -0.03341, 0.27395);
+  row(10+9, 0.44689, 0.08199, -0.02940, -0.03626, 0.26326);
+SET = srate > 60000 ? 1 : 0;   // which fitted set: shapes at SET*5, table rows at SET*10
+
+function setbq(base kind f0 g q) local(A w c s al sa b0 b1 b2 a0 a1 a2)
+(
+  A = 10^(g/40); w = 2*$pi*min(f0, srate*0.45)/srate; c = cos(w); s = sin(w); al = s/(2*q); sa = 2*sqrt(A)*al;
+  kind == 0 ? (       // low shelf
+    b0 = A*((A+1)-(A-1)*c+sa); b1 = 2*A*((A-1)-(A+1)*c); b2 = A*((A+1)-(A-1)*c-sa);
+    a0 = (A+1)+(A-1)*c+sa;     a1 = -2*((A-1)+(A+1)*c);  a2 = (A+1)+(A-1)*c-sa;
+  ) : kind == 1 ? (   // high shelf
+    b0 = A*((A+1)+(A-1)*c+sa); b1 = -2*A*((A-1)+(A+1)*c); b2 = A*((A+1)+(A-1)*c-sa);
+    a0 = (A+1)-(A-1)*c+sa;     a1 = 2*((A-1)-(A+1)*c);    a2 = (A+1)-(A-1)*c-sa;
+  ) : (               // peak
+    b0 = 1+al*A; b1 = -2*c; b2 = 1-al*A;
+    a0 = 1+al/A; a1 = -2*c; a2 = 1-al/A;
+  );
+  base[0] = b0/a0; base[1] = b1/a0; base[2] = b2/a0; base[3] = a1/a0; base[4] = a2/a0;
+);
+
+function setall(att) local(a u i fr k j i0)
+(
+  a = min(att, ATT_MAX);
+  u = max(a/5 - 1, 0); i = min(floor(u), 8); fr = min(u - i, 1);
+  j = 0;
+  loop(NSEC,
+    i0 = (SET*10 + i)*5 + j;
+    k = TAB[i0] + fr * (TAB[i0+5] - TAB[i0]);
+    setbq(j*10, KIND[SET*5+j], FREQ[SET*5+j], k * a * cur_depth, QV[SET*5+j]);
+    j += 1;
+  );
+);
+
+// transposed direct form II; st = state base (2 values)
+function runbq(x cb st) local(y)
+(
+  y = cb[0]*x + st[0];
+  st[0] = cb[1]*x - cb[3]*y + st[1];
+  st[1] = cb[2]*x - cb[4]*y;
+  y;
+);
+
+function clearstate() ( memset(100, 0, 20); );
+
+cur_att = active ? -vol_db : 0; cur_depth = depth/100;
+setall(cur_att);
+cnt = 0;
+last_vol = -1000;   // first @slider only records the knob position
+
+@slider
+// moving the Volume knob while Active is Off turns Active On (the knob is a volume knob)
+last_vol == -1000 ? last_vol = vol_db : vol_db != last_vol ? (
+  last_vol = vol_db;
+  !active ? ( active = 1; sliderchange(slider3); );
+);
+tgt_att = active ? -vol_db : 0; tgt_depth = depth/100;
+
+@block
+tgt_att = active ? -vol_db : 0; tgt_depth = depth/100;
+
+@sample
+moving = abs(cur_att - tgt_att) > 0.0001 || abs(cur_depth - tgt_depth) > 0.00001;
+moving ? (
+  cur_att += (tgt_att - cur_att) * SMOOTH;
+  cur_depth += (tgt_depth - cur_depth) * SMOOTH;
+  (cnt += 1) >= UPDATE_EVERY ? ( cnt = 0; setall(cur_att); );
+) : (
+  cur_att != tgt_att || cur_depth != tgt_depth ? (
+    cur_att = tgt_att; cur_depth = tgt_depth; setall(cur_att);
+  );
+);
+
+cur_att == 0 && !moving ? (
+  // exact passthrough at the reference level; flush filter memory
+  clearstate();
+) : (
+  g = 10^(-cur_att/20);
+  l = runbq(spl0, 0, 100); l = runbq(l, 10, 102); l = runbq(l, 20, 104); l = runbq(l, 30, 106); l = runbq(l, 40, 108);
+  r = runbq(spl1, 0, 110); r = runbq(r, 10, 112); r = runbq(r, 20, 114); r = runbq(r, 30, 116); r = runbq(r, 40, 118);
+  spl0 = l * g; spl1 = r * g;
+);

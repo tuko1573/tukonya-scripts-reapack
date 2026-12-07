@@ -457,6 +457,17 @@
         <link rel="website">https://github.com/tuko1573/tukonya-scripts-reapack</link>
       </metadata>
     </reapack>
+    <reapack name="TUKONYA_Loudness Volume Dim.lua" type="script" desc="TUKONYA Loudness Volume">
+      <version name="1.0.0" author="tuko" time="2026-12-07T12:00:00Z">
+        <changelog><![CDATA[初版。モニターFX用の音量つまみ。音量を下げた分だけ、等ラウドネス曲線（ISO 226）の差でローとハイを持ち上げるので、小さい音で聴いてもハイミッドが飛び出さずバランスが普段に近いまま下がる。0 dB（普段の作業音量）で原音と一致。Depth で補正の深さ、Active でなめらかに入り切り。「TUKONYA_Loudness Volume Dim」をショートカットや Stream Deck に割り当てると dim スイッチになる（初回はモニターFXの最後に -10 dB で入る。他のモニターFXには触らない）。オーディオインターフェイス側の音量は普段の位置のまま使う。処理するのは出力 1/2 だけ。Mac で確認済み、Windows は未確認。]]></changelog>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_Loudness%20Volume%20Dim.lua</source>
+        <source type="effect" file="TUKONYA_LoudnessVolume.jsfx">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Utility/TUKONYA_LoudnessVolume.jsfx</source>
+      </version>
+      <metadata>
+        <description><![CDATA[{\rtf1 {\fonttbl {\f0 Helvetica;}} \f0\fs20 TUKONYA Loudness Volume: a monitoring-FX volume knob with equal-loudness compensation (ISO 226). The further you turn it down, the more lows and highs are lifted, so a quiet playback keeps the balance you hear at your usual level instead of the upper mids jumping out. 0 dB (your usual working level, set on your interface and left there) is bit-identical to the input. Depth sets how much compensation; Active switches it smoothly. Assign TUKONYA_Loudness Volume Dim to a shortcut or Stream Deck for a dim switch: the first run adds the JSFX at the end of the monitoring FX at -10 dB; other monitoring FX are not touched. Processes channels 1/2 only. Needs REAPER 7. Verified on macOS; Windows not yet tested.}]]></description>
+        <link rel="website">https://github.com/tuko1573/tukonya-scripts-reapack</link>
+      </metadata>
+    </reapack>
   </category>
   <metadata>
     <description><![CDATA[{\rtf1 {\fonttbl {\f0 Helvetica;}} \f0\fs20 Tukonya Scripts: JSFX effects and ReaScripts for REAPER by tuko. Free for personal use, no warranty.}]]></description>
