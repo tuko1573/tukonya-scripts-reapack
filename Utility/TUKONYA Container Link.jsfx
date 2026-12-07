@@ -41,6 +41,8 @@ cl_names_ver = -1;            // gmem[1000] as last copied
 cl_free = 0;
 cl_hpress = 0;                // a press that started on the heading
 cl_hprev = 0;
+cl_rn_t = 0;                  // when this marker last asked for the name window (time_precise)
+cl_rarm = 0;                  // a right press on the heading that will ask for the name window when it is released
 cl_hk_ver = -1; cl_hk_ch = -1; cl_hk_w = -1; cl_hk_alive = -1;   // heading fit cache key
 cl_head_ok = 0;
 
@@ -135,6 +137,7 @@ function cl_set_ch(n)
 function cl_request_rename()
 (
   !cl_busy ? (
+    cl_rn_t = cl_now;      // the heading ignores clicks until the window is open (or 1 s): see the heading block
     gmem[1041] = cl_ch;
     gmem[1042] = gmem[40];
     atomic_add(gmem[1040], 1);
@@ -209,18 +212,34 @@ cl_down = mouse_cap & 1;
 );
 cl_prev_cap = mouse_cap;
 
-// ---- heading: press = the Ch list, opened at once like a REAPER dropdown; right press = rename
+// ---- heading: press = the Ch list, opened at once like a REAPER dropdown; right click (on RELEASE) = rename
 //      (REAPER passes right clicks to @gfx: Cockos' own General Dynamics uses mouse_cap&2)
+//      The rename asks on the release, like Windows' WM_CONTEXTMENU (right button up): the main opens a modal window,
+//      and opened while the button was still held (a human click) the release never reached this view, which kept the
+//      mouse and swallowed every key in the FX browser opened next until the container window was reopened
+//      [M 2026-12-07 記録.md: 0.4 s held right press reproduced it; instant clicks never did].
 cl_hx = 8; cl_hy = 6; cl_hw = cl_bx - 14 - cl_hx; cl_hh = 44;
 cl_hin = mouse_x >= cl_hx && mouse_x < cl_hx + cl_hw && mouse_y >= cl_hy && mouse_y < cl_hy + cl_hh;
+//      A rename just asked for, or the name window open: the heading takes no clicks (a second press held while the
+//      window opens would be lost the same way; the main also waits for every button to be up before opening it).
 cl_rdown = (mouse_cap & 2) && !(cl_hprev & 2) && cl_hin;
-(cl_rdown && cl_alive && cl_ch > 0) ? (
-  cl_request_rename();   // nothing modal here: the main opens the window
+cl_rup = !(mouse_cap & 2) && (cl_hprev & 2);
+cl_rn_hold = cl_busy || (cl_rn_t > 0 && (cl_now - cl_rn_t) < 1);
+cl_rn_hold ? (
+  cl_rarm = 0;
+  cl_hprev = mouse_cap;
+) : (cl_rdown && cl_alive && cl_ch > 0) ? (
+  cl_rarm = !(mouse_cap & 65);   // another button held (1 left, 64 middle): no rename from this press
+  cl_hprev = mouse_cap;
+) : (cl_rup && cl_rarm) ? (
+  cl_rarm = 0;
+  (cl_hin && cl_alive && cl_ch > 0 && !(mouse_cap & 65)) ? cl_request_rename();   // released on the heading, nothing else held
   cl_hprev = mouse_cap;
 ) : ((cl_down && !(cl_hprev & 1) && cl_hin) || cl_rdown) ? (   // right press with no rename possible: show the list (it says why)
   cl_build_menu();
   gfx_x = 14; gfx_y = 52;   // below the heading (6..50): the list must not appear under a held button
   cl_menu_do(gfx_showmenu(300));
+  cl_rarm = 0;
   cl_hpress = 0; cl_press = 0; cl_prev_cap = mouse_cap; cl_hprev = mouse_cap;   // the menu swallowed the button edges
 ) : (
   cl_hprev = mouse_cap;

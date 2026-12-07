@@ -1961,9 +1961,20 @@ function M.tick(st, io)
     ran_dialog = true
   end
   -- the rename window (user-initiated from a marker): one modal per tick, after the join dialogs; allowed while playing
+  -- A mouse button still held (a human click on its way up) makes it wait: a modal window opened then takes the release,
+  -- and the view that was clicked keeps the mouse and swallows the keys of the next FX browser until its window is
+  -- reopened [M 2026-12-07 記録.md]. Held over 5 s: dropped, never opened under a held button (the user right-clicks again).
   if not ran_dialog and ps.renames and #ps.renames > 0 then
-    local req = table.remove(ps.renames, 1)
-    rename_run(st, io, ps, ctx, req)
+    local req = ps.renames[1]
+    req.wait_from = req.wait_from or now
+    if not (io.buttons_down and io.buttons_down()) then
+      table.remove(ps.renames, 1)
+      rename_run(st, io, ps, ctx, req)
+    elseif now - req.wait_from > 5 then
+      table.remove(ps.renames, 1)
+      ev(io, ("rename request dropped (Ch %d): a mouse button held over 5 s"):format(req.ch or 0))
+      if io.rename_ack then io.rename_ack(req, L.RN.EXPIRED) end
+    end
   end
   return ps
 end

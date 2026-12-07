@@ -953,6 +953,11 @@ function M.new(R)
     if not JSM then once("jsm", "fallback | js_ReaScriptAPI (JS_Mouse_GetState) missing: hidden-state commits at watch end only"); return nil end
     return { down = (JSM(1) & 1) == 1 }
   end
+  --- any mouse button (left 1, right 2, middle 64) held right now; false without js_ReaScriptAPI
+  function io.buttons_down()
+    if not JSM then return false end
+    return (JSM(67) & 67) ~= 0
+  end
   local function top(h)
     if not h or not JSGP then return h end
     for _ = 1, 32 do local p = JSGP(h); if not p then break end; h = p end
