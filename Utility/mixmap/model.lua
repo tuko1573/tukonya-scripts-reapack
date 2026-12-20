@@ -116,7 +116,10 @@ function M.default_settings()
            hold = 0.5,              -- no longer used (the boxes are gone, 2026-11-04); the key still loads from old saves
            mask = "clear",          -- no longer used (the sensitivity buttons are gone); the key still loads from old saves
            crisp = M.CRISP_DEFAULT,    -- 点感 0..1 (2026-11-05 P3): 1 = only the cores, lower = more of the fog shows
-           glowFloor = -45, glowFull = -20, labelDb = -32 }  -- masking: 光り始め / 最大 / 名前 (dB; defaults = the old constants)
+           glowFloor = -45, glowFull = -20, labelDb = -32,   -- masking: 光り始め / 最大 / 名前 (dB; defaults = the old constants)
+           showList = true, showSettings = false,            -- 2026-12-20: track list toggle & collapsible settings panel
+           listW = 240, splitRatio = 0.64,                   -- 2026-12-20: draggable splitter sizes
+           audition = true }                                 -- 2026-12-20: right-drag band-pass solo audition
 end
 
 local RH, RD = 1.2, 1.6   -- room height and depth (width is 2)

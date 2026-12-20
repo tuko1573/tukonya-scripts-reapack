@@ -1,0 +1,207 @@
+desc:TUKONYA MixMap Audition
+//tags: analysis utility filter
+// mix-map band-pass solo audition JSFX (put on Monitor FX, ideally before Loudness Volume).
+// Pass-through with zero latency when idle. While MixMap holds a right-click band audition,
+// applies a 24 dB/oct Cytomic trapezoidal SVF band-pass (2x Butterworth HPF + 2x Butterworth LPF)
+// with 12 ms crossfade and 12 ms log-frequency smoothing.
+// Safety: stops auditing within 0.6 s if the MixMap window heartbeat (gmem[1]) stops moving.
+options:gmem=TukoMixMap
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+@init
+ext_noinit = 1;
+
+// 4th-order Butterworth damping factors k = 1/Q (24 dB/oct, flat passband across 1 octave)
+// k1 = 2 * cos(pi/8) = 1.8477590650225735, k2 = 2 * cos(3*pi/8) = 0.7653668647301796
+auB_k1 = 1.8477590650225735;
+auB_k2 = 0.7653668647301796;
+auB_lsr = 0;
+auB_fstep = 1 / 576;
+auB_fsmooth = 1 - exp(-1 / 576);
+auB_nyq = 21600;
+auB_inv_sr = $pi / 48000;
+auB_seen = 0;
+auB_lhb = 0;
+auB_clk = 0;
+auB_tch = -1000;
+auB_alive = 0;
+auB_req = 0;
+auB_tlo = 200;
+auB_thi = 400;
+auB_tllo = log(200);
+auB_tlhi = log(400);
+
+auS_mix = 0;
+auS_llo = log(200);
+auS_lhi = log(400);
+
+// 16 integrator states: L/R x (HP1, HP2, LP1, LP2) x (ic1, ic2)
+auF_h1l1 = 0; auF_h1l2 = 0; auF_h2l1 = 0; auF_h2l2 = 0;
+auF_l1l1 = 0; auF_l1l2 = 0; auF_l2l1 = 0; auF_l2l2 = 0;
+auF_h1r1 = 0; auF_h1r2 = 0; auF_h2r1 = 0; auF_h2r2 = 0;
+auF_l1r1 = 0; auF_l1r2 = 0; auF_l2r1 = 0; auF_l2r2 = 0;
+
+@block
+auB_clk += samplesblock / srate;
+
+srate != auB_lsr ? (
+  auB_lsr = srate;
+  auB_fstep = 1 / max(1, srate * 0.012);
+  auB_fsmooth = 1 - exp(-1 / max(1, srate * 0.012));
+  auB_nyq = srate * 0.45;
+  auB_inv_sr = $pi / srate;
+);
+
+// heartbeat watch (gmem[1] updated every frame by the Lua window)
+auB_hb = gmem[1];
+auB_seen ? (
+  auB_hb != auB_lhb ? (
+    auB_lhb = auB_hb;
+    auB_tch = auB_clk;
+  );
+) : (
+  auB_seen = 1;
+  auB_lhb = auB_hb;
+  auB_tch = -1000;
+);
+auB_alive = (auB_clk - auB_tch) < 0.6;
+
+// audition command from Lua: gmem[10] = 0/1, gmem[11] = lo Hz, gmem[12] = hi Hz
+auB_req = (auB_alive && gmem[10] > 0.5) ? 1 : 0;
+auB_req ? (
+  auB_raw_lo = gmem[11];
+  auB_raw_hi = gmem[12];
+  auB_tlo = (auB_raw_lo <= 21) ? 8 : max(8, min(auB_nyq * 0.85, auB_raw_lo));
+  auB_thi = (auB_raw_hi >= 19500) ? min(22000, auB_nyq) : max(auB_tlo * 1.15, min(auB_nyq, auB_raw_hi));
+  auB_tllo = log(auB_tlo);
+  auB_tlhi = log(auB_thi);
+);
+
+// life sign for diagnostics (does not affect audio)
+gmem[14] = auB_clk;
+
+@sample
+(auS_mix <= 0 && auB_req == 0) ? (
+  0;
+) : (
+  (auS_mix <= 0 && auB_req == 1) ? (
+    // clean start: clear integrator history and snap to target band
+    auF_h1l1 = 0; auF_h1l2 = 0; auF_h2l1 = 0; auF_h2l2 = 0;
+    auF_l1l1 = 0; auF_l1l2 = 0; auF_l2l1 = 0; auF_l2l2 = 0;
+    auF_h1r1 = 0; auF_h1r2 = 0; auF_h2r1 = 0; auF_h2r2 = 0;
+    auF_l1r1 = 0; auF_l1r2 = 0; auF_l2r1 = 0; auF_l2r2 = 0;
+    auS_llo = auB_tllo;
+    auS_lhi = auB_tlhi;
+  );
+
+  auB_req ? (
+    auS_mix = min(1, auS_mix + auB_fstep);
+  ) : (
+    auS_mix = max(0, auS_mix - auB_fstep);
+  );
+
+  auS_llo += (auB_tllo - auS_llo) * auB_fsmooth;
+  auS_lhi += (auB_tlhi - auS_lhi) * auB_fsmooth;
+
+  // HPF coefficients (Cytomic linear trapezoidal SVF, 4th-order Butterworth: k1 then k2)
+  auS_gh = tan(exp(auS_llo) * auB_inv_sr);
+  auS_a1h1 = 1 / (1 + auS_gh * (auS_gh + auB_k1));
+  auS_a2h1 = auS_gh * auS_a1h1;
+  auS_a3h1 = auS_gh * auS_a2h1;
+  auS_a1h2 = 1 / (1 + auS_gh * (auS_gh + auB_k2));
+  auS_a2h2 = auS_gh * auS_a1h2;
+  auS_a3h2 = auS_gh * auS_a2h2;
+
+  // LPF coefficients
+  auS_gl = tan(exp(auS_lhi) * auB_inv_sr);
+  auS_a1l1 = 1 / (1 + auS_gl * (auS_gl + auB_k1));
+  auS_a2l1 = auS_gl * auS_a1l1;
+  auS_a3l1 = auS_gl * auS_a2l1;
+  auS_a1l2 = 1 / (1 + auS_gl * (auS_gl + auB_k2));
+  auS_a2l2 = auS_gl * auS_a1l2;
+  auS_a3l2 = auS_gl * auS_a2l2;
+
+  // ---- Left channel: HP1 -> HP2 -> LP1 -> LP2 ----
+  auS_v0 = spl0;
+  auS_v3 = auS_v0 - auF_h1l2;
+  auS_v1 = auS_a1h1 * auF_h1l1 + auS_a2h1 * auS_v3;
+  auS_v2 = auF_h1l2 + auS_a2h1 * auF_h1l1 + auS_a3h1 * auS_v3;
+  auF_h1l1 = 2 * auS_v1 - auF_h1l1;
+  auF_h1l2 = 2 * auS_v2 - auF_h1l2;
+  auS_v0 = auS_v0 - auB_k1 * auS_v1 - auS_v2;
+
+  auS_v3 = auS_v0 - auF_h2l2;
+  auS_v1 = auS_a1h2 * auF_h2l1 + auS_a2h2 * auS_v3;
+  auS_v2 = auF_h2l2 + auS_a2h2 * auF_h2l1 + auS_a3h2 * auS_v3;
+  auF_h2l1 = 2 * auS_v1 - auF_h2l1;
+  auF_h2l2 = 2 * auS_v2 - auF_h2l2;
+  auS_v0 = auS_v0 - auB_k2 * auS_v1 - auS_v2;
+
+  auS_v3 = auS_v0 - auF_l1l2;
+  auS_v1 = auS_a1l1 * auF_l1l1 + auS_a2l1 * auS_v3;
+  auS_v2 = auF_l1l2 + auS_a2l1 * auF_l1l1 + auS_a3l1 * auS_v3;
+  auF_l1l1 = 2 * auS_v1 - auF_l1l1;
+  auF_l1l2 = 2 * auS_v2 - auF_l1l2;
+  auS_v0 = auS_v2;
+
+  auS_v3 = auS_v0 - auF_l2l2;
+  auS_v1 = auS_a1l2 * auF_l2l1 + auS_a2l2 * auS_v3;
+  auS_v2 = auF_l2l2 + auS_a2l2 * auF_l2l1 + auS_a3l2 * auS_v3;
+  auF_l2l1 = 2 * auS_v1 - auF_l2l1;
+  auF_l2l2 = 2 * auS_v2 - auF_l2l2;
+  auS_wl = auS_v2;
+
+  // ---- Right channel: HP1 -> HP2 -> LP1 -> LP2 ----
+  auS_v0 = spl1;
+  auS_v3 = auS_v0 - auF_h1r2;
+  auS_v1 = auS_a1h1 * auF_h1r1 + auS_a2h1 * auS_v3;
+  auS_v2 = auF_h1r2 + auS_a2h1 * auF_h1r1 + auS_a3h1 * auS_v3;
+  auF_h1r1 = 2 * auS_v1 - auF_h1r1;
+  auF_h1r2 = 2 * auS_v2 - auF_h1r2;
+  auS_v0 = auS_v0 - auB_k1 * auS_v1 - auS_v2;
+
+  auS_v3 = auS_v0 - auF_h2r2;
+  auS_v1 = auS_a1h2 * auF_h2r1 + auS_a2h2 * auS_v3;
+  auS_v2 = auF_h2r2 + auS_a2h2 * auF_h2r1 + auS_a3h2 * auS_v3;
+  auF_h2r1 = 2 * auS_v1 - auF_h2r1;
+  auF_h2r2 = 2 * auS_v2 - auF_h2r2;
+  auS_v0 = auS_v0 - auB_k2 * auS_v1 - auS_v2;
+
+  auS_v3 = auS_v0 - auF_l1r2;
+  auS_v1 = auS_a1l1 * auF_l1r1 + auS_a2l1 * auS_v3;
+  auS_v2 = auF_l1r2 + auS_a2l1 * auF_l1r1 + auS_a3l1 * auS_v3;
+  auF_l1r1 = 2 * auS_v1 - auF_l1r1;
+  auF_l1r2 = 2 * auS_v2 - auF_l1r2;
+  auS_v0 = auS_v2;
+
+  auS_v3 = auS_v0 - auF_l2r2;
+  auS_v1 = auS_a1l2 * auF_l2r1 + auS_a2l2 * auS_v3;
+  auS_v2 = auF_l2r2 + auS_a2l2 * auF_l2r1 + auS_a3l2 * auS_v3;
+  auF_l2r1 = 2 * auS_v1 - auF_l2r1;
+  auF_l2r2 = 2 * auS_v2 - auF_l2r2;
+  auS_wr = auS_v2;
+
+  // safety guard against extreme/NaN values
+  (abs(auS_wl) > 32 || auS_wl != auS_wl || abs(auS_wr) > 32 || auS_wr != auS_wr) ? (
+    auF_h1l1 = 0; auF_h1l2 = 0; auF_h2l1 = 0; auF_h2l2 = 0;
+    auF_l1l1 = 0; auF_l1l2 = 0; auF_l2l1 = 0; auF_l2l2 = 0;
+    auF_h1r1 = 0; auF_h1r2 = 0; auF_h2r1 = 0; auF_h2r2 = 0;
+    auF_l1r1 = 0; auF_l1r2 = 0; auF_l2r1 = 0; auF_l2r2 = 0;
+    auS_wl = spl0;
+    auS_wr = spl1;
+  );
+
+  spl0 = spl0 + (auS_wl - spl0) * auS_mix;
+  spl1 = spl1 + (auS_wr - spl1) * auS_mix;
+
+  auS_mix <= 0 ? (
+    auF_h1l1 = 0; auF_h1l2 = 0; auF_h2l1 = 0; auF_h2l2 = 0;
+    auF_l1l1 = 0; auF_l1l2 = 0; auF_l2l1 = 0; auF_l2l2 = 0;
+    auF_h1r1 = 0; auF_h1r2 = 0; auF_h2r1 = 0; auF_h2r2 = 0;
+    auF_l1r1 = 0; auF_l1r2 = 0; auF_l2r1 = 0; auF_l2r2 = 0;
+  );
+);

@@ -7,7 +7,12 @@
 local M = {}
 
 M.GMEM = "TukoMixMap"
+M.MON = 0x1000000                                        -- monitor FX index offset on master track
 M.SUFFIX = "/TUKONYA_MixMap_Meter.jsfx"                 -- fx_ident must END with exactly this
+M.AUDITION_SUFFIX = "/TUKONYA_MixMap_Audition.jsfx"
+M.AUDITION_ADD_NAMES = { "JS:Tukonya Scripts/Utility/TUKONYA_MixMap_Audition.jsfx",
+                         "JS:TUKONYA/TUKONYA_MixMap_Audition.jsfx",
+                         "JS:TUKONYA_MixMap_Audition.jsfx" }
 -- where the meter may be installed: the owner's own folder, ReaPack (Tukonya Scripts), directly in Effects/
 M.ADD_NAMES = { "JS:TUKONYA/TUKONYA_MixMap_Meter.jsfx", "JS:Tukonya Scripts/Utility/TUKONYA_MixMap_Meter.jsfx",
                 "JS:TUKONYA_MixMap_Meter.jsfx" }
@@ -62,6 +67,14 @@ function M.is_meter(ident)
   if type(ident) ~= "string" then return false end
   local s = ident:gsub("\\", "/"):lower()
   return s == NAME_L or ends_with(s, SUFFIX_L)
+end
+
+local AUD_SUFFIX_L = M.AUDITION_SUFFIX:lower()
+local AUD_NAME_L = AUD_SUFFIX_L:sub(2)
+function M.is_audition(ident)
+  if type(ident) ~= "string" then return false end
+  local s = ident:gsub("\\", "/"):lower()
+  return s == AUD_NAME_L or ends_with(s, AUD_SUFFIX_L)
 end
 
 function M.new(R)
@@ -847,7 +860,88 @@ function M.new(R)
     R.gmem_write(3, MODE[S.mode] or 0)
     R.gmem_write(4, S.atk); R.gmem_write(5, S.rls); R.gmem_write(6, S.win)
   end
-  function self.close() R.gmem_write(1, 0) end
+  function self.write_audition(active, lo, hi)
+    R.gmem_write(10, active and 1 or 0)
+    if active then
+      R.gmem_write(11, lo or 200)
+      R.gmem_write(12, hi or 400)
+      R.gmem_write(13, 0)
+    end
+  end
+  function self.close()
+    R.gmem_write(10, 0)
+    R.gmem_write(1, 0)
+  end
+
+  -- ---------------------------------------------------------------- monitor FX audition JSFX
+  local function find_audition(master)
+    if not (R.TrackFX_GetRecCount and R.TrackFX_GetNamedConfigParm) then return nil, nil end
+    local cnt = R.TrackFX_GetRecCount(master) or 0
+    local aud_idx, lv_i
+    for i = 0, cnt - 1 do
+      local addr = M.MON + i
+      local ok, ident = R.TrackFX_GetNamedConfigParm(master, addr, "fx_ident")
+      if ok and type(ident) == "string" then
+        if not aud_idx and M.is_audition(ident) then aud_idx = addr end
+        if not lv_i and ident:lower():find("tukonya_loudnessvolume", 1, true) then lv_i = i end
+      end
+    end
+    return aud_idx, lv_i
+  end
+
+  function self.audition_status()
+    if not (R.GetMasterTrack and R.TrackFX_GetRecCount) then return { present = false, enabled = false } end
+    local master = R.GetMasterTrack(0)
+    if not master then return { present = false, enabled = false } end
+    local idx = find_audition(master)
+    if not idx then return { present = false, enabled = false } end
+    local en = R.TrackFX_GetEnabled and R.TrackFX_GetEnabled(master, idx) and true or false
+    local off = R.TrackFX_GetOffline and R.TrackFX_GetOffline(master, idx) and true or false
+    return { present = true, enabled = (en and not off), idx = idx }
+  end
+
+  function self.insert_audition()
+    if not (R.GetMasterTrack and R.TrackFX_GetRecCount and R.TrackFX_AddByName) then
+      return false, "この REAPER ではモニターFX を操作できません"
+    end
+    local master = R.GetMasterTrack(0)
+    if not master then return false, "マスタートラックが見つかりませんでした" end
+    local idx, lv_i = find_audition(master)
+    if idx then
+      local en = R.TrackFX_GetEnabled and R.TrackFX_GetEnabled(master, idx) and true or false
+      if not en and R.TrackFX_SetEnabled then
+        R.TrackFX_SetEnabled(master, idx, true)
+        return true, "モニターFXの試聴用JSFXを有効にしました"
+      end
+      return true, "モニターFXには、もう入っています"
+    end
+    local pos = lv_i and (-1000 - lv_i) or -1
+    for _, name in ipairs(M.AUDITION_ADD_NAMES) do
+      local added = R.TrackFX_AddByName(master, name, true, pos)
+      if added and added >= 0 then
+        return true, lv_i and "モニターFXに入れました（Loudness Volume の直前）" or "モニターFXに入れました（末尾）"
+      end
+    end
+    return false, "試聴用JSFX（TUKONYA_MixMap_Audition.jsfx）が見つかりませんでした"
+  end
+
+  function self.remove_audition()
+    if not (R.GetMasterTrack and R.TrackFX_GetRecCount and R.TrackFX_Delete) then return 0 end
+    local master = R.GetMasterTrack(0)
+    if not master then return 0 end
+    local cnt = R.TrackFX_GetRecCount(master) or 0
+    local removed = 0
+    for i = cnt - 1, 0, -1 do
+      local addr = M.MON + i
+      local ok, ident = R.TrackFX_GetNamedConfigParm(master, addr, "fx_ident")
+      if ok and M.is_audition(ident) then
+        R.TrackFX_Delete(master, addr)
+        removed = removed + 1
+      end
+    end
+    if removed > 0 then R.gmem_write(10, 0) end
+    return removed
+  end
 
   function self.load_settings(defaults)
     local S = {}

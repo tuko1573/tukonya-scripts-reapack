@@ -40,6 +40,11 @@ local function fix(S)
   S.glowFull = model.clamp(tonumber(S.glowFull) or d.glowFull, -40, 0)
   if S.glowFull < S.glowFloor + 1 then S.glowFull = S.glowFloor + 1 end
   S.labelDb = model.clamp(tonumber(S.labelDb) or d.labelDb, -60, -10)
+  if type(S.showList) ~= "boolean" then S.showList = d.showList end
+  if type(S.showSettings) ~= "boolean" then S.showSettings = d.showSettings end
+  S.listW = model.clamp(tonumber(S.listW) or d.listW, 160, 460)
+  S.splitRatio = model.clamp(tonumber(S.splitRatio) or d.splitRatio, 0.25, 0.82)
+  if type(S.audition) ~= "boolean" then S.audition = d.audition end
 end
 fix(settings)
 
@@ -53,6 +58,10 @@ local hooks = {
   insert = function() return io_.insert() end,
   remove = function() return io_.remove() end,
   insert_self = function() return io_.insert_self() end,
+  audition = function(on, lo, hi) io_.write_audition(on, lo, hi) end,
+  audition_status = function() return io_.audition_status() end,
+  insert_audition = function() return io_.insert_audition() end,
+  remove_audition = function() return io_.remove_audition() end,
 }
 
 local last = r.time_precise()
