@@ -54,6 +54,9 @@ M.SRATE_OPTIONS = {
 M.MST_PROC_SRATE_OPTIONS = { { 0, "プロジェクトの動作レート（自動）" } }
 for i = 2, #M.SRATE_OPTIONS do M.MST_PROC_SRATE_OPTIONS[#M.MST_PROC_SRATE_OPTIONS + 1] = M.SRATE_OPTIONS[i] end
 
+-- v2.12.0: ハード書き出しの音飛びリトライ回数
+M.HW_RETRY_OPTIONS = { { 1, "1回" }, { 2, "2回" }, { 3, "3回" }, { 5, "5回" } }
+
 -- リサンプルモード（サンプルレートを変えるときの変換のやり方）。
 -- 並びと言葉は REAPER 自身に聞く（Resample_EnumModes）。REAPERの外（素のLuaの試験）では
 -- 下の控えを使う。控えは 2026-09-21 に MacBook Pro / REAPER 7.80 で読み出したもの。
@@ -134,6 +137,9 @@ M.ROWS = {
       { kind = "text",  key = "DITHER24_TRACK_NAME", label = "24bit Ditherトラックの名前:" },
       { kind = "text",  key = "DITHER16_TRACK_NAME", label = "16bit Ditherトラックの名前:" },
       { kind = "text",  key = "DITHER_TRACK_NAME",   label = "（旧）Ditherフォルダの名前:" },
+      { kind = "check", key = "HW_DROPOUT_CHECK",    label = "ハード通しの音飛びを自動検出して回し直す" },
+      { kind = "combo", key = "HW_DROPOUT_RETRIES",  label = "音飛び時の最大リトライ回数", options = M.HW_RETRY_OPTIONS,
+        when = { key = "HW_DROPOUT_CHECK", value = true } },
       -- 読むだけの道具（key を持たせない＝記憶にも既定にも入れない）
       -- 「親トラックのサイドチェーンを有効にする(実験中)」を入れているときだけ出す。
       -- 中身（通り道と受け）は1本だけ選んでいるとき自動で出る（ボタンは資料の書き出しだけ）。
@@ -194,6 +200,9 @@ M.ROWS = {
       { kind = "text",  key = "DITHER24_TRACK_NAME", label = "24bit Ditherトラックの名前:" },
       { kind = "text",  key = "DITHER16_TRACK_NAME", label = "16bit Ditherトラックの名前:" },
       { kind = "text",  key = "DITHER_TRACK_NAME",   label = "（旧）Ditherフォルダの名前:" },
+      { kind = "check", key = "HW_DROPOUT_CHECK",    label = "ハード通しの音飛びを自動検出して回し直す" },
+      { kind = "combo", key = "HW_DROPOUT_RETRIES",  label = "音飛び時の最大リトライ回数", options = M.HW_RETRY_OPTIONS,
+        when = { key = "HW_DROPOUT_CHECK", value = true } },
     } },
   },
 
@@ -248,6 +257,9 @@ M.ROWS = {
       { kind = "text",  key = "DITHER24_TRACK_NAME", label = "24bit Ditherトラックの名前:" },
       { kind = "text",  key = "DITHER16_TRACK_NAME", label = "16bit Ditherトラックの名前:" },
       { kind = "text",  key = "DITHER_TRACK_NAME",   label = "（旧）Ditherフォルダの名前:" },
+      { kind = "check", key = "HW_DROPOUT_CHECK",    label = "ハード通しの音飛びを自動検出して回し直す" },
+      { kind = "combo", key = "HW_DROPOUT_RETRIES",  label = "音飛び時の最大リトライ回数", options = M.HW_RETRY_OPTIONS,
+        when = { key = "HW_DROPOUT_CHECK", value = true } },
     } },
   },
 
@@ -281,6 +293,9 @@ M.ROWS = {
 
     { kind = "section", label = "詳細", collapsible = true, rows = {
       { kind = "combo", key = "RESAMPLE_MODE", label = "リサンプルモード", options = M.RESAMPLE_OPTIONS },
+      { kind = "check", key = "HW_DROPOUT_CHECK",    label = "ハード通しの音飛びを自動検出して回し直す" },
+      { kind = "combo", key = "HW_DROPOUT_RETRIES",  label = "音飛び時の最大リトライ回数", options = M.HW_RETRY_OPTIONS,
+        when = { key = "HW_DROPOUT_CHECK", value = true } },
     } },
   },
 
@@ -297,6 +312,7 @@ M.ROWS = {
     { kind = "section", label = "オプション", rows = {
       { kind = "info",  note = "hw_items",    label = "選んだアイテム" },
       { kind = "info",  note = "hw_reainsert", label = "Master ReaInsert" },
+      { kind = "check", key = "HW_DROPOUT_CHECK", label = "音飛びを自動検出して回し直す" },
     } },
 
     { kind = "section", label = "出力設定", rows = {
@@ -311,6 +327,8 @@ M.ROWS = {
         label = "書き出しのあいだフェーダー／パンを素通しにする" },
       { kind = "text",  key = "RAW_TRACK_NAME",  label = "元のフォルダ名:" },
       { kind = "text",  key = "DEST_TRACK_NAME", label = "書き出し先のフォルダ名:" },
+      { kind = "combo", key = "HW_DROPOUT_RETRIES", label = "音飛び時の最大リトライ回数", options = M.HW_RETRY_OPTIONS,
+        when = { key = "HW_DROPOUT_CHECK", value = true } },
     } },
   },
 }
@@ -1394,6 +1412,7 @@ function M.done_text_mastering(cfg, j)
   t[#t + 1] = "書き出したファイル:"
   if #j.produced == 0 then t[#t + 1] = "  （ありません）" end
   for _, f in ipairs(j.produced) do t[#t + 1] = f end
+  if j.hw_retry_line then t[#t + 1] = j.hw_retry_line end
   if #j.warnings > 0 then
     t[#t + 1] = ""
     t[#t + 1] = ("注意 %d 件:"):format(#j.warnings)
@@ -1432,6 +1451,7 @@ function M.done_text_hwprint(cfg, j)
   t[#t + 1] = ""
   t[#t + 1] = "書き出したファイル:"
   for _, p in ipairs(j.produced) do t[#t + 1] = p end
+  if j.hw_retry_line then t[#t + 1] = j.hw_retry_line end
   if #(r.tree or {}) > 0 then
     t[#t + 1] = ""
     t[#t + 1] = "並べ直した結果:"
@@ -1478,6 +1498,7 @@ function M.done_text(cfg, j)
   -- v2.10.0: ファイル一覧のすぐ下に、SWS スナップショットの1行（2mix Render / 2mix Preview）
   if j.snapshot_line then t[#t + 1] = j.snapshot_line end
   if j.ref_line then t[#t + 1] = j.ref_line end   -- v2.11.0: REFERENCE に入れた（入れられなかったときは注意の1行）
+  if j.hw_retry_line then t[#t + 1] = j.hw_retry_line end   -- v2.12.0: 音飛びの自動リトライで解消した回
   if cfg.TAB == "para" then
     t[#t + 1] = ""
     if j.chain_dir then

@@ -8,6 +8,20 @@
 <index version="1" name="Tukonya Scripts">
   <category name="Rendering">
     <reapack name="TUKONYA_Render.lua" type="script" desc="TUKONYA RENDER">
+      <version name="2.12.0" author="tuko" time="2026-12-26T07:00:00Z">
+        <changelog><![CDATA[2.12.0: ハードウェア通しの音飛び（無音抜け）を自動で検出して再書き出しする機能を追加（既定 ON、上限 2 回・0〜5 回で変更可）。Hardware Print は一時ファイルへ再書き出しし、正常と確認できたときだけ元ファイルを差し替えてピークを再作成（未解消時は元ファイルを残して注意表示）。あわせて、ハード通し中だけ ReaInsert トラックの先読み処理（Anticipative FX）を一時的にオフにして終了後（またはオフライン段への移行時）に元の値へ戻すようにし、Hardware Print でリトライ 0 回でも元のアイテム選択を復元するようにした。]]></changelog>
+        <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/TUKONYA_Render.lua</source>
+        <source file="tukonya_render_model.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_model.lua</source>
+        <source file="tukonya_render_core.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_core.lua</source>
+        <source file="tukonya_render_settings.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_settings.lua</source>
+        <source file="tukonya_render_store.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_store.lua</source>
+        <source file="tukonya_render_snapshot.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_render_snapshot.lua</source>
+        <source file="tukonya_vstpreset_lib.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_vstpreset_lib.lua</source>
+        <source file="tukonya_mastering_lib.lua">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/tukonya_mastering_lib.lua</source>
+        <source file="README.md">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/README.md</source>
+        <source file="template/TUKONYA_RENDER_template.RPP">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/template/TUKONYA_RENDER_template.RPP</source>
+        <source file="template/Media/PREVIEWONLY.wav">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/main/Rendering/template/Media/PREVIEWONLY.wav</source>
+      </version>
       <version name="2.11.3" author="tuko" time="2026-12-03T12:00:00Z">
         <changelog><![CDATA[2.11.3: 書き出しの途中で止まったときや、後片付けでエラーが出たときに、REAPER の画面が更新されないままになることがあったのを直した。後片付けでエラーが出ても、元に戻す（Cmd+Z）の区切りはきちんと閉じ、書き出し済みのファイルは消さない（完了画面で知らせる）。書き出しの中身は変わらない。]]></changelog>
         <source main="main">https://raw.githubusercontent.com/tuko1573/tukonya-scripts-reapack/e39391a6d1a0664fe63ee311069d8441bda8818c/Rendering/TUKONYA_Render.lua</source>

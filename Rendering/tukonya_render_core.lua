@@ -23,7 +23,7 @@
 local DIR = debug.getinfo(1, "S").source:match("@(.*[/\\])") or ""
 local S = dofile(DIR .. "tukonya_render_settings.lua")
 
-local C = { DIR = DIR, Settings = S, VERSION = "2.11.3" }
+local C = { DIR = DIR, Settings = S, VERSION = "2.12.0" }
 
 -- v2.10.0: 書き出し番号（Store）と SWS スナップショット（Snapshot）。どちらも2mix Render / 2mix Preview だけが使う。
 local Store = dofile(DIR .. "tukonya_render_store.lua")
@@ -210,10 +210,582 @@ end
 C.wav_frames = wav_frames
 
 -- ===========================================================================
+-- v2.12.0: ハード書き出しの音飛び検出（純 Lua ストリーミングスキャン）
+-- ---------------------------------------------------------------------------
+--   実測（2026-12-21 ototogire check/togire.wav）で見つかった「2048サンプルの
+--   完全デジタル無音挿入＋直後の +2048 遅れ再開」と、将来のアナログ接触切れを
+--   検出する。PCM_Source_CreateFromFile を使わず io.open で直接読む（.reapeaks
+--   等の副産物を作らない）。
+-- ===========================================================================
+local function lin_to_db(x)
+  if x <= 0 then return -300.0 end
+  return 20.0 * math.log(x, 10)
+end
+
+local function wav_parse_header(path)
+  local f = io.open(path, "rb")
+  if not f then return nil, "開けません" end
+  local head = f:read(12)
+  if not head or #head < 12 or head:sub(1, 4) ~= "RIFF" or head:sub(9, 12) ~= "WAVE" then
+    f:close(); return nil, "WAVではありません"
+  end
+  local tag, eff_tag, ch, srate, bits
+  while true do
+    local h = f:read(8)
+    if not h or #h < 8 then f:close(); return nil, "data チャンクがありません" end
+    local cid, size = h:sub(1, 4), le(h:sub(5, 8))
+    if cid == "fmt " then
+      local d = f:read(size)
+      if not d or #d < 16 then f:close(); return nil, "fmt が読めません" end
+      tag   = le(d:sub(1, 2))
+      ch    = le(d:sub(3, 4))
+      srate = le(d:sub(5, 8))
+      bits  = le(d:sub(15, 16))
+      eff_tag = tag
+      if tag == 0xFFFE and #d >= 26 then
+        eff_tag = le(d:sub(25, 26))
+      end
+      if size % 2 == 1 then f:read(1) end
+    elseif cid == "data" then
+      local data_off = f:seek("cur")
+      local eof = f:seek("end")
+      f:close()
+      if (eof - data_off) < size then
+        return nil, ("途中で切れています（中身 %d バイト / ヘッダー %d バイト）"):format(eof - data_off, size)
+      end
+      if not ch or ch <= 0 or not srate or srate <= 0 or not bits or bits <= 0 then
+        return nil, "fmt が不正または data より後ろにあります"
+      end
+      local supported = false
+      local fmt_kind
+      if eff_tag == 1 and (bits == 8 or bits == 16 or bits == 24 or bits == 32) then
+        supported = true; fmt_kind = "pcm" .. tostring(bits)
+      elseif eff_tag == 3 and (bits == 32 or bits == 64) then
+        supported = true; fmt_kind = "fp" .. tostring(bits)
+      end
+      local bps = math.floor(bits / 8)
+      local frame_bytes = ch * bps
+      if frame_bytes == 0 then
+        return { tag = tag, eff_tag = eff_tag, ch = ch, srate = srate, bits = bits,
+                 data_off = data_off, data_size = size, frames = -1, unsupported = true }
+      end
+      return {
+        tag = tag, eff_tag = eff_tag, ch = ch, srate = srate, bits = bits,
+        bps = bps, frame_bytes = frame_bytes, fmt_kind = fmt_kind,
+        data_off = data_off, data_size = size,
+        frames = math.floor(size / frame_bytes),
+        unsupported = not supported,
+      }
+    else
+      if not f:seek("cur", size + (size % 2)) then f:close(); return nil, "壊れています" end
+    end
+  end
+end
+
+local function make_sample_decoder(hdr)
+  local k = hdr.fmt_kind
+  local unpack = string.unpack
+  if k == "pcm8" then
+    return function(buf, pos)
+      local b = buf:byte(pos)
+      if b == 128 then return 0.0, true end
+      return (b - 128) / 128.0, false
+    end
+  elseif k == "pcm16" then
+    return function(buf, pos)
+      local v = unpack("<i2", buf, pos)
+      if v == 0 then return 0.0, true end
+      return v / 32768.0, false
+    end
+  elseif k == "pcm24" then
+    return function(buf, pos)
+      local v = unpack("<i3", buf, pos)
+      if v == 0 then return 0.0, true end
+      return v / 8388608.0, false
+    end
+  elseif k == "pcm32" then
+    return function(buf, pos)
+      local v = unpack("<i4", buf, pos)
+      if v == 0 then return 0.0, true end
+      return v / 2147483648.0, false
+    end
+  elseif k == "fp32" then
+    return function(buf, pos)
+      local v = unpack("<f", buf, pos)
+      if v == 0.0 then return 0.0, true end
+      return v, false
+    end
+  elseif k == "fp64" then
+    return function(buf, pos)
+      local v = unpack("<d", buf, pos)
+      if v == 0.0 then return 0.0, true end
+      return v, false
+    end
+  end
+  return nil
+end
+
+-- WAV の各窓（既定 10ms）における最大チャンネル RMS（dBFS、無音は -300）の配列を返す
+function C.wav_rms_windows(path, win_sec)
+  win_sec = win_sec or 0.010
+  local hdr, why = wav_parse_header(path)
+  if not hdr then return nil, why end
+  if hdr.unsupported then return nil, "未対応のWAV形式" end
+  local dec = make_sample_decoder(hdr)
+  if not dec then return nil, "未対応のWAV形式" end
+  local f = io.open(path, "rb")
+  if not f then return nil, "開けません" end
+  f:seek("set", hdr.data_off)
+
+  local ch, bps, frame_bytes = hdr.ch, hdr.bps, hdr.frame_bytes
+  local win_frames = math.max(1, math.floor(hdr.srate * win_sec + 0.5))
+  local out = {}
+  local sq = {}
+  for c = 1, ch do sq[c] = 0.0 end
+  local wcnt = 0
+  local remaining = hdr.frames
+  local CHUNK = 4096
+
+  while remaining > 0 do
+    local n = (remaining < CHUNK) and remaining or CHUNK
+    local buf = f:read(n * frame_bytes)
+    if not buf or #buf < n * frame_bytes then break end
+    local pos = 1
+    for _ = 1, n do
+      for c = 1, ch do
+        local v = dec(buf, pos)
+        sq[c] = sq[c] + v * v
+        pos = pos + bps
+      end
+      wcnt = wcnt + 1
+      if wcnt == win_frames then
+        local mx = 0.0
+        for c = 1, ch do
+          local r = math.sqrt(sq[c] / wcnt)
+          if r > mx then mx = r end
+          sq[c] = 0.0
+        end
+        out[#out + 1] = lin_to_db(mx)
+        wcnt = 0
+      end
+    end
+    remaining = remaining - n
+  end
+  f:close()
+  if wcnt > 0 then
+    local mx = 0.0
+    for c = 1, ch do
+      local r = math.sqrt(sq[c] / wcnt)
+      if r > mx then mx = r end
+    end
+    out[#out + 1] = lin_to_db(mx)
+  end
+  return out, nil, hdr.srate, hdr.frames
+end
+
+local function median_value(arr)
+  local n = #arr
+  if n == 0 then return nil end
+  table.sort(arr)
+  if n % 2 == 1 then return arr[(n + 1) // 2] end
+  return 0.5 * (arr[n // 2] + arr[n // 2 + 1])
+end
+
+-- WAV の音飛びを1パスで検査する。
+--   戻り値: { ok = true, srate = ..., frames = ... }
+--         | { ok = false, kind = ..., start_sec = ..., end_sec = ..., samples = ..., ch = ..., summary = ... }
+function C.scan_wav_dropout(path, opts)
+  opts = opts or {}
+  local hdr, why = wav_parse_header(path)
+  if not hdr then return nil, why end
+  if hdr.unsupported or hdr.frames <= 0 then
+    return { ok = true, srate = hdr.srate, frames = hdr.frames, skipped = hdr.unsupported and "unsupported" or "empty" }
+  end
+  local dec = make_sample_decoder(hdr)
+  if not dec then
+    return { ok = true, srate = hdr.srate, frames = hdr.frames, skipped = "unsupported" }
+  end
+  local f = io.open(path, "rb")
+  if not f then return nil, "開けません" end
+  f:seek("set", hdr.data_off)
+
+  local ch, bps, frame_bytes = hdr.ch, hdr.bps, hdr.frame_bytes
+  local srate = hdr.srate
+  local total_frames = hdr.frames
+  local win_sec = opts.win_sec or 0.010
+  local win_frames = math.max(1, math.floor(srate * win_sec + 0.5))
+  local min_zero = opts.min_zero_samples or math.max(48, math.floor(srate * 0.001 + 0.5))
+  local raw_rms = opts.raw_rms
+  local check_analog = (opts.check_analog ~= false) and (type(raw_rms) == "table") and (#raw_rms > 0)
+
+  local inner_len = math.max(1, math.floor(srate * 0.001 + 0.5))   -- 1ms
+  local outer_len = math.max(1, math.floor(srate * 0.004 + 0.5))   -- 4ms
+  local edge_len = inner_len + outer_len                            -- 5ms
+  local peak_len = 16
+
+  local wet_rms = {}
+  local sq = {}
+  local has_nonzero = {}
+  local run_len = {}
+  local run_start = {}
+  local run_pre = {}
+  -- 直近 edge_len サンプルを各チャンネルの循環バッファに保持
+  local ring = {}
+  local ring_pos = {}
+  local ring_fill = {}
+  local pending = {}   -- チャンネルごとの確定待ちゼロ区間（直後 edge_len を追跡中）
+  local events = {}    -- 全ゼロ区間イベント
+
+  for c = 1, ch do
+    sq[c] = 0.0
+    has_nonzero[c] = false
+    run_len[c] = 0
+    run_start[c] = 0
+    run_pre[c] = nil
+    local buf_c = {}
+    for i = 1, edge_len do buf_c[i] = 0.0 end
+    ring[c] = buf_c
+    ring_pos[c] = 1
+    ring_fill[c] = 0
+    pending[c] = {}
+  end
+
+  local function snapshot_pre(c)
+    local buf_c = ring[c]
+    local fill = ring_fill[c]
+    local pos = ring_pos[c]   -- 次に書く位置 = 一番古い要素の位置
+    local inner_sq, inner_n = 0.0, 0
+    local outer_sq, outer_n = 0.0, 0
+    local pk = 0.0
+    local n_tot = (fill < edge_len) and fill or edge_len
+    for offset = 1, n_tot do
+      -- offset=1 が直前の最新サンプル
+      local idx = pos - offset
+      if idx < 1 then idx = idx + edge_len end
+      local v = buf_c[idx]
+      local av = (v < 0) and -v or v
+      if offset <= peak_len and av > pk then pk = av end
+      if offset <= inner_len then
+        inner_sq = inner_sq + v * v; inner_n = inner_n + 1
+      else
+        outer_sq = outer_sq + v * v; outer_n = outer_n + 1
+      end
+    end
+    return {
+      peak = pk,
+      inner_rms = (inner_n > 0) and math.sqrt(inner_sq / inner_n) or 0.0,
+      outer_rms = (outer_n > 0) and math.sqrt(outer_sq / outer_n) or 0.0,
+      inner_n = inner_n, outer_n = outer_n,
+    }
+  end
+
+  local function finalize_event(ev)
+    events[#events + 1] = ev
+  end
+
+  local function flush_pending(c, p_idx)
+    local list = pending[c]
+    local ev = list[p_idx]
+    ev.post = {
+      peak = ev.post_peak,
+      inner_rms = (ev.post_inner_n > 0) and math.sqrt(ev.post_inner_sq / ev.post_inner_n) or 0.0,
+      outer_rms = (ev.post_outer_n > 0) and math.sqrt(ev.post_outer_sq / ev.post_outer_n) or 0.0,
+      inner_n = ev.post_inner_n, outer_n = ev.post_outer_n,
+    }
+    table.remove(list, p_idx)
+    finalize_event(ev)
+  end
+
+  local wcnt = 0
+  local frame_idx = 0
+  local remaining = total_frames
+  local CHUNK = 4096
+
+  while remaining > 0 do
+    local n = (remaining < CHUNK) and remaining or CHUNK
+    local buf = f:read(n * frame_bytes)
+    if not buf or #buf < n * frame_bytes then break end
+    local pos = 1
+    for _ = 1, n do
+      for c = 1, ch do
+        local v, is_z = dec(buf, pos)
+        pos = pos + bps
+        sq[c] = sq[c] + v * v
+
+        -- 確定待ちゼロ区間の直後追跡
+        local plist = pending[c]
+        if #plist > 0 then
+          for pi = #plist, 1, -1 do
+            local ev = plist[pi]
+            local off = ev.post_n + 1
+            ev.post_n = off
+            local av = (v < 0) and -v or v
+            if off <= peak_len and av > ev.post_peak then ev.post_peak = av end
+            if off <= inner_len then
+              ev.post_inner_sq = ev.post_inner_sq + v * v
+              ev.post_inner_n = ev.post_inner_n + 1
+            else
+              ev.post_outer_sq = ev.post_outer_sq + v * v
+              ev.post_outer_n = ev.post_outer_n + 1
+            end
+            if off >= edge_len then flush_pending(c, pi) end
+          end
+        end
+
+        if is_z then
+          if run_len[c] == 0 then
+            run_start[c] = frame_idx
+            run_pre[c] = snapshot_pre(c)
+          end
+          run_len[c] = run_len[c] + 1
+        else
+          has_nonzero[c] = true
+          if run_len[c] >= min_zero then
+            plist[#plist + 1] = {
+              ch = c, s = run_start[c], e = frame_idx, len = run_len[c],
+              pre = run_pre[c],
+              post_n = 1,
+              post_peak = (v < 0) and -v or v,
+              post_inner_sq = v * v, post_inner_n = 1,
+              post_outer_sq = 0.0, post_outer_n = 0,
+            }
+          end
+          run_len[c] = 0
+          run_pre[c] = nil
+        end
+
+        -- 循環バッファ更新
+        local rp = ring_pos[c]
+        ring[c][rp] = v
+        rp = rp + 1
+        if rp > edge_len then rp = 1 end
+        ring_pos[c] = rp
+        if ring_fill[c] < edge_len then ring_fill[c] = ring_fill[c] + 1 end
+      end
+
+      frame_idx = frame_idx + 1
+      wcnt = wcnt + 1
+      if wcnt == win_frames then
+        local mx = 0.0
+        for c = 1, ch do
+          local r = math.sqrt(sq[c] / wcnt)
+          if r > mx then mx = r end
+          sq[c] = 0.0
+        end
+        wet_rms[#wet_rms + 1] = lin_to_db(mx)
+        wcnt = 0
+      end
+    end
+    remaining = remaining - n
+  end
+  f:close()
+
+  if wcnt > 0 then
+    local mx = 0.0
+    for c = 1, ch do
+      local r = math.sqrt(sq[c] / wcnt)
+      if r > mx then mx = r end
+    end
+    wet_rms[#wet_rms + 1] = lin_to_db(mx)
+  end
+
+  -- 末尾に残った pending / ゼロ区間を確定
+  for c = 1, ch do
+    local plist = pending[c]
+    for pi = #plist, 1, -1 do flush_pending(c, pi) end
+    if run_len[c] >= min_zero then
+      finalize_event({
+        ch = c, s = run_start[c], e = frame_idx, len = run_len[c],
+        pre = run_pre[c], post = nil,
+      })
+    end
+  end
+
+  -- 判定ルール 1（デジタル完全ゼロ連続）
+  local FLOOR_LIN = 10 ^ (-105 / 20)
+  local CUT_PEAK  = 0.001   -- -60 dBFS
+  table.sort(events, function(a, b) return a.s < b.s end)
+  for _, ev in ipairs(events) do
+    if has_nonzero[ev.ch] then
+      local s, e, L = ev.s, ev.e, ev.len
+      local internal = (s > 0 and e < frame_idx)
+      local kind
+      if internal then
+        local pre_pk  = ev.pre and ev.pre.peak or 0.0
+        local post_pk = ev.post and ev.post.peak or 0.0
+        -- 1a: 急断の完全ゼロ連続（直前または直後 16 サンプルが -60 dBFS 以上、かつフェードでない）
+        local pre_not_fade = ev.pre and ev.pre.outer_n > 0 and ev.pre.inner_rms >= 0.25 * ev.pre.outer_rms
+        local post_not_fade = ev.post and ev.post.outer_n > 0 and ev.post.inner_rms >= 0.25 * ev.post.outer_rms
+        if (pre_pk >= CUT_PEAK and pre_not_fade) or (post_pk >= CUT_PEAK and post_not_fade) then
+          kind = "zero_cut"
+        end
+        -- 1b: バッファサイズ境界・フロアノイズ中の完全ゼロ連続
+        if not kind and L >= 128 and (L % 64) == 0 and ev.pre and ev.post then
+          local pre_ok  = (ev.pre.inner_n > 0 and ev.pre.outer_n > 0
+                           and ev.pre.inner_rms >= FLOOR_LIN
+                           and ev.pre.outer_rms >= FLOOR_LIN
+                           and ev.pre.inner_rms >= 0.25 * ev.pre.outer_rms)
+          local post_ok = (ev.post.inner_n > 0 and ev.post.outer_n > 0
+                           and ev.post.inner_rms >= FLOOR_LIN
+                           and ev.post.outer_rms >= FLOOR_LIN
+                           and ev.post.inner_rms >= 0.25 * ev.post.outer_rms)
+          if pre_ok and post_ok then
+            kind = "zero_buffer"
+          end
+        end
+      end
+      -- 1c: raw と比較して元音があるのに完全ゼロ（先頭・末尾欠け含む）
+      if not kind and type(raw_rms) == "table" and #raw_rms > 0 then
+        local k1 = math.max(1, math.floor(s / win_frames) + 1)
+        local k2 = math.min(#raw_rms, math.floor(math.max(s, e - 1) / win_frames) + 1)
+        local max_raw = -300.0
+        for k = k1, k2 do
+          local rv = raw_rms[k]
+          if rv and rv > max_raw then max_raw = rv end
+        end
+        if max_raw > -50.0 then
+          kind = "zero_vs_raw"
+        end
+      end
+      if kind then
+        local s_sec, e_sec = s / srate, e / srate
+        return {
+          ok = false, kind = kind, ch = ev.ch,
+          start_sec = s_sec, end_sec = e_sec, samples = L,
+          srate = srate, frames = frame_idx,
+          summary = ("%.3f秒〜%.3f秒に完全無音 %dサンプル"):format(s_sec, e_sec, L),
+        }
+      end
+    end
+  end
+
+  -- 判定ルール 2（アナログ接触切れ等: raw に音があるのに大きく落ちる）
+  if check_analog then
+    local nw = math.min(#wet_rms, #raw_rms)
+    local function wet_local(k)
+      local mx = wet_rms[k] or -300.0
+      if k > 1 and (wet_rms[k - 1] or -300.0) > mx then mx = wet_rms[k - 1] end
+      if k < nw and (wet_rms[k + 1] or -300.0) > mx then mx = wet_rms[k + 1] end
+      return mx
+    end
+    local diffs = {}
+    for k = 1, nw do
+      local rv = raw_rms[k]
+      local wl = wet_local(k)
+      if rv and rv > -40.0 and wl > -65.0 then
+        diffs[#diffs + 1] = wl - rv
+      end
+    end
+    if #diffs >= 3 then
+      local median_gain = median_value(diffs)
+      for k = 5, nw - 4 do
+        local rv = raw_rms[k]
+        local wl = wet_local(k)
+        if rv and rv > -35.0 and wl < -65.0 and wl < (rv + median_gain - 30.0) then
+          local t_sec = (k - 1) * win_frames / srate
+          return {
+            ok = false, kind = "analog_drop",
+            start_sec = t_sec, end_sec = t_sec + win_frames / srate,
+            samples = win_frames,
+            srate = srate, frames = frame_idx,
+            summary = ("%.3f秒付近で音切れ（入力 %.1fdB → 出力 %.1fdB）"):format(t_sec, rv, wl),
+          }
+        end
+      end
+    end
+  end
+
+  return { ok = true, srate = srate, frames = frame_idx }
+end
+
+-- ===========================================================================
 -- Job … 1回の実行
 -- ===========================================================================
 local Job = {}
 Job.__index = Job
+
+-- アイテムのアクティブテイク（raw側）から 10ms 窓の RMS 配列（dBFS）を読む。
+-- 取れなければ nil（Check 1a/1b のみにフォールバック）。
+function Job:take_rms_windows(take, srate, win_sec)
+  if not (take and reaper.CreateTakeAudioAccessor and reaper.GetAudioAccessorSamples
+          and reaper.DestroyAudioAccessor and reaper.new_array) then
+    return nil
+  end
+  if reaper.TakeIsMIDI and reaper.TakeIsMIDI(take) then return nil end
+  win_sec = win_sec or 0.010
+  srate = to_int(srate or 0)
+  if srate <= 0 then
+    local src = reaper.GetMediaItemTake_Source and reaper.GetMediaItemTake_Source(take)
+    if src and reaper.GetMediaSourceSampleRate then srate = to_int(reaper.GetMediaSourceSampleRate(src)) end
+  end
+  if srate <= 0 then srate = 48000 end
+  local ch = 1
+  local src = reaper.GetMediaItemTake_Source and reaper.GetMediaItemTake_Source(take)
+  if src and reaper.GetMediaSourceNumChannels then
+    local nc = to_int(reaper.GetMediaSourceNumChannels(src))
+    if nc >= 1 and nc <= 8 then ch = nc end
+  end
+
+  local aa
+  local out
+  local ok_run = pcall(function()
+    aa = reaper.CreateTakeAudioAccessor(take)
+    if not aa then return end
+    local t0 = reaper.GetAudioAccessorStartTime(aa)
+    local t1 = reaper.GetAudioAccessorEndTime(aa)
+    if not (t0 and t1 and t1 > t0) then return end
+    local win_frames = math.max(1, math.floor(srate * win_sec + 0.5))
+    local total_frames = math.floor((t1 - t0) * srate + 0.5)
+    if total_frames <= 0 then return end
+    local arr = reaper.new_array(win_frames * ch)
+    out = {}
+    local pos = 0
+    while pos < total_frames do
+      local n = math.min(win_frames, total_frames - pos)
+      arr.clear()
+      local ret = reaper.GetAudioAccessorSamples(aa, srate, ch, t0 + pos / srate, n, arr)
+      if ret < 0 then out = nil; return end
+      local mx = 0.0
+      if ret > 0 then
+        local tbl = arr.table()
+        for c = 1, ch do
+          local s = 0.0
+          for i = 0, n - 1 do
+            local v = tbl[i * ch + c] or 0.0
+            s = s + v * v
+          end
+          local r = math.sqrt(s / n)
+          if r > mx then mx = r end
+        end
+      end
+      out[#out + 1] = lin_to_db(mx)
+      pos = pos + n
+    end
+  end)
+  if aa then pcall(reaper.DestroyAudioAccessor, aa) end
+  if not ok_run then return nil end
+  return out
+end
+
+-- ハード書き出し結果 WAV の音飛び検査（pre_wav があれば raw_rms を作って Check 1c/2 も行う）
+function Job:check_hw_wav(wet_wav, pre_wav, opts)
+  opts = opts or {}
+  local raw_rms = opts.raw_rms
+  if not raw_rms and pre_wav and pre_wav ~= "" then
+    raw_rms = C.wav_rms_windows(pre_wav, opts.win_sec or 0.010)
+  end
+  local res, why = C.scan_wav_dropout(wet_wav, {
+    win_sec = opts.win_sec or 0.010,
+    min_zero_samples = opts.min_zero_samples,
+    raw_rms = raw_rms,
+    check_analog = opts.check_analog,
+  })
+  if not res then
+    self:log("音飛び検査をスキップ（読めません）: %s（%s）", tostring(wet_wav), tostring(why))
+    return { ok = true, skipped = "unreadable", why = why }
+  end
+  return res
+end
 
 function C.new(cfg)
   local ok, why = S.validate(cfg)
@@ -859,6 +1431,42 @@ function Job:set_master_after_reai()   -- 仕上げ用: 0..reai=OFF, reai+1..=�
   for i = r + 1, self.FXN - 1 do reaper.TrackFX_SetEnabled(self.MASTER, i, self.SAVE_FX[i]) end
 end
 
+-- ----- 先読み（Anticipative FX）の一時オフと復元（I_PERFFLAGS & 2）-----
+function Job:disable_anticipative_fx(tr)
+  if not tr then return end
+  if not (reaper.GetMediaTrackInfo_Value and reaper.SetMediaTrackInfo_Value) then return end
+  if reaper.ValidatePtr and not reaper.ValidatePtr(tr, "MediaTrack*") then return end
+  self.restore.perfflags = self.restore.perfflags or {}
+  local key = (reaper.GetTrackGUID and reaper.GetTrackGUID(tr)) or tostring(tr)
+  if self.restore.perfflags[key] then return end
+  local old = to_int(reaper.GetMediaTrackInfo_Value(tr, "I_PERFFLAGS") or 0)
+  if (old & 2) == 0 then
+    self.restore.perfflags[key] = { tr = tr, val = old }
+    reaper.SetMediaTrackInfo_Value(tr, "I_PERFFLAGS", old | 2)
+    local nm = "?"
+    if reaper.GetSetMediaTrackInfo_String then
+      local _, s = reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", "", false)
+      if s and s ~= "" then nm = s end
+    elseif reaper.GetTrackName then
+      local _, s = reaper.GetTrackName(tr)
+      if s and s ~= "" then nm = s end
+    end
+    self:log("先読み（Anticipative FX）を一時オフにした: %s（I_PERFFLAGS %d → %d）", nm, old, old | 2)
+  end
+end
+
+function Job:restore_anticipative_fx(byguid)
+  local pf = self.restore and self.restore.perfflags
+  if not pf then return end
+  for key, rec in pairs(pf) do
+    local tr = (byguid and byguid[key]) or rec.tr
+    if tr and (not reaper.ValidatePtr or reaper.ValidatePtr(tr, "MediaTrack*")) then
+      reaper.SetMediaTrackInfo_Value(tr, "I_PERFFLAGS", rec.val)
+    end
+  end
+  self.restore.perfflags = nil
+end
+
 -- ===========================================================================
 -- 控え（1回の実行につき1回）と、後片付け（同じく1回）
 -- ===========================================================================
@@ -1425,6 +2033,7 @@ function Job:cleanup()
   if self.MASTER and reaper.ValidatePtr(self.MASTER, "MediaTrack*") and self.FXN > 0 then
     self:set_master_original()
   end
+  self:restore_anticipative_fx()
   if self.DITHER and reaper.ValidatePtr(self.DITHER, "MediaTrack*") and r.dither_fxen ~= nil then
     reaper.SetMediaTrackInfo_Value(self.DITHER, "I_FXEN", r.dither_fxen)
   end
@@ -1491,6 +2100,12 @@ function Job:cleanup()
     reaper.Main_OnCommand(40297, 0) -- Track: Unselect all tracks
     for _, tr in ipairs(r.sel) do
       if reaper.ValidatePtr(tr, "MediaTrack*") then reaper.SetTrackSelected(tr, true) end
+    end
+  end
+  if self.hw_touched_sel_items and r.sel_items then
+    reaper.SelectAllMediaItems(0, false)
+    for _, it in ipairs(r.sel_items) do
+      if reaper.ValidatePtr(it, "MediaItem*") then reaper.SetMediaItemSelected(it, true) end
     end
   end
   if r.item_sel and self.passm_touched_items then
@@ -1905,6 +2520,7 @@ function Job:hardware_pass(pattern, keep)
   self:apply_format(self.FMT_HW or self.FMT_STEM)   -- v2.7.0: FX処理のサンプルレート
   self:set_fxopt(0)
   self:set_master_up_to_reai()
+  self:disable_anticipative_fx(self.MASTER)
   self:set_pattern(pattern)
   reaper.GetSetProjectInfo(0, "RENDER_ADDTOPROJ", to_int(self.restore.addtoproj) | 1, true)
   reaper.SNM_SetIntConfigVar("projrenderlimit", 2) -- Online Render（ハード通しは必須）
@@ -1918,23 +2534,61 @@ function Job:hardware_pass(pattern, keep)
   -- （透かしありだけの Preview で、透かしの無いファイルが残らないように。つこさん 2026-11-28）
   -- 書く前から同じ名前のファイルがあるときは入れない（この回が作った物だけを消す）
   if not keep and wav and not reaper.file_exists(wav) then self.temp_files[#self.temp_files + 1] = wav end
-  self:log("ハード通し（実時間）: %s", tostring(wav))
-  local before2 = guid_set_of_all_tracks()
-  with_ui_shown(function() self:render(wav) end)  -- 進捗を見せる
 
+  -- v2.12.0: 音飛び検査用の元音（2MIXBUS ステム）
+  local pre_wav = self.S.HW_DROPOUT_CHECK and media_path_of_track(self.STEM) or nil
+  local max_retries = self.S.HW_DROPOUT_CHECK and (tonumber(self.S.HW_DROPOUT_RETRIES) or 2) or 0
   local p2, added2 = nil, {}
-  for i = 0, reaper.CountTracks(0) - 1 do
-    local tr = reaper.GetTrack(0, i)
-    if not before2[reaper.GetTrackGUID(tr)] then
-      added2[#added2 + 1] = tr
-      p2 = p2 or media_path_of_track(tr)
+  local last_check
+
+  for attempt = 0, max_retries do
+    if attempt > 0 then
+      -- 前回失敗したトラックとファイルを片付けてから同じパスへ再書き出し
+      for _, tr in ipairs(added2) do
+        if reaper.ValidatePtr(tr, "MediaTrack*") then reaper.DeleteTrack(tr) end
+      end
+      if p2 then remove_with_peaks(self, p2) end
+      if wav and wav ~= p2 then remove_with_peaks(self, wav) end
+      self:log("ハード通し再書き出し %d/%d: %s", attempt, max_retries, tostring(wav))
+    else
+      self:log("ハード通し（実時間）: %s", tostring(wav))
     end
+    local before2 = guid_set_of_all_tracks()
+    with_ui_shown(function() self:render(wav) end)  -- 進捗を見せる
+
+    p2, added2 = nil, {}
+    for i = 0, reaper.CountTracks(0) - 1 do
+      local tr = reaper.GetTrack(0, i)
+      if not before2[reaper.GetTrackGUID(tr)] then
+        added2[#added2 + 1] = tr
+        p2 = p2 or media_path_of_track(tr)
+      end
+    end
+    if not p2 then break end
+    if not self.S.HW_DROPOUT_CHECK then last_check = { ok = true }; break end
+
+    last_check = self:check_hw_wav(p2, pre_wav, { check_analog = true })
+    if last_check.ok then
+      if attempt > 0 then
+        local bn = tostring(p2):match("([^/\\]+)$") or tostring(p2)
+        self.hw_retry_line = ("ハード通しの音飛びを検出し、%d 回の再書き出しで解消しました（%s）"):format(attempt, bn)
+        self:log("ハード通し音飛び解消（%d 回目）: %s", attempt, tostring(p2))
+      end
+      break
+    end
+    self:log("ハード通し音飛び検出（試行 %d/%d）: %s — %s", attempt + 1, max_retries + 1, tostring(p2), tostring(last_check.summary))
   end
+
   reaper.GetSetProjectInfo(0, "RENDER_ADDTOPROJ", to_int(self.restore.addtoproj) & (~1), true)   -- v2.7.2: 以降の段では入れない
   if p2 and not keep then self.temp_files[#self.temp_files + 1] = p2 end
   if not p2 then
     for _, tr in ipairs(added2) do if reaper.ValidatePtr(tr, "MediaTrack*") then reaper.DeleteTrack(tr) end end
     abort("ハード通しの書き出しファイルを取り込めませんでした。中断します。")
+  end
+  if last_check and not last_check.ok then
+    local bn = tostring(p2):match("([^/\\]+)$") or tostring(p2)
+    self:warn(("ハード通しの音飛びが解消しませんでした（最大 %d 回再書き出し済み）: %s（%s）— 波形を確認してください")
+      :format(max_retries, bn, tostring(last_check.summary)))
   end
   -- ステムトラックの中身をハード通しの音へ差し替え
   clear_track_items(self.STEM)
@@ -1942,6 +2596,7 @@ function Job:hardware_pass(pattern, keep)
   reaper.SetEditCurPos(self.start_pos, false, false)
   reaper.InsertMedia(p2, 0)
   for _, tr in ipairs(added2) do if reaper.ValidatePtr(tr, "MediaTrack*") then reaper.DeleteTrack(tr) end end
+  self:restore_anticipative_fx()
   self:set_master_after_reai()
 end
 
@@ -3543,6 +4198,8 @@ function Job:hw_prepare()
   local r = self.restore
   r.sel = {}
   for i = 0, reaper.CountSelectedTracks(0) - 1 do r.sel[#r.sel + 1] = reaper.GetSelectedTrack(0, i) end
+  r.sel_items = {}
+  for i = 0, reaper.CountSelectedMediaItems(0) - 1 do r.sel_items[#r.sel_items + 1] = reaper.GetSelectedMediaItem(0, i) end
   r.projrenderlimit = to_int(reaper.SNM_GetIntConfigVar("projrenderlimit", 2))
   r.mutefade        = to_int(reaper.SNM_GetIntConfigVar("mutefadems10", -1))  -- 控えるだけ（Hardware Printでは触らない）
   r.render_settings = reaper.GetSetProjectInfo(0, "RENDER_SETTINGS", 0, false)
@@ -3563,10 +4220,10 @@ function Job:hw_prepare()
   self.hw_problems, self.hw_envwarn = {}, {}
   self:log("元のレンダー設定を控えた（パターン: %s）", tostring(cur_pat))
 
+  local _, cur_rf = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", false)
+  r.render_file = cur_rf
   -- 書き出し先フォルダ。窓で指定されたときだけ差し替える（空なら今の設定のまま）。
   if type(self.S.OUTPUT_DIR) == "string" and self.S.OUTPUT_DIR ~= "" then
-    local _, cur_file = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", false)
-    r.render_file = cur_file
     local dir = (self.S.OUTPUT_DIR:gsub("[/\\]+$", ""))
     reaper.RecursiveCreateDirectory(dir, 0)
     reaper.GetSetProjectInfo_String(0, "RENDER_FILE", dir, true)
@@ -3611,6 +4268,7 @@ function Job:hw_cleanup()
       end
     end
   end
+  self:restore_anticipative_fx(byguid)
   for g, v in pairs(self.hw_volpan or {}) do
     local tr = byguid[g]
     if not tr then
@@ -3643,6 +4301,12 @@ function Job:hw_cleanup()
     reaper.Main_OnCommand(40297, 0) -- Track: Unselect all tracks
     for _, tr in ipairs(r.sel) do
       if reaper.ValidatePtr(tr, "MediaTrack*") then reaper.SetTrackSelected(tr, true) end
+    end
+  end
+  if r.sel_items then
+    reaper.SelectAllMediaItems(0, false)
+    for _, it in ipairs(r.sel_items) do
+      if reaper.ValidatePtr(it, "MediaItem*") then reaper.SetMediaItemSelected(it, true) end
     end
   end
   for _, l in ipairs(problems) do self:warn(l) end
@@ -3758,9 +4422,39 @@ function FLOW.hwprint(j)
     end
   end
   if cfg.BYPASS_MASTER_TRACK then bypass(reaper.GetMasterTrack(0), "MASTER") end
+  -- ハード通し中は ReaInsert のあるトラックの先読み（Anticipative FX）を一時オフにする
+  do
+    local pf_seen = {}
+    for _, tr in ipairs(item_tracks) do
+      local hwtr = hw_of[reaper.GetTrackGUID(tr)]
+      if hwtr then
+        local hg = reaper.GetTrackGUID(hwtr)
+        if not pf_seen[hg] then
+          pf_seen[hg] = true
+          j:disable_anticipative_fx(hwtr)
+        end
+      end
+    end
+  end
 
   -- --- 5. フェーダー0dB／パンセンターへ（書き出しのあいだだけ）---
   local volpan_tracks, vol_pan_changed = {}, {}
+  local vol_env_guids = {}
+  local function track_has_active_vol_env(tr)
+    local env = reaper.GetTrackEnvelopeByChunkName(tr, "<VOLENV2")
+    if not env then return false end
+    local okc, chunk = reaper.GetEnvelopeStateChunk(env, "", false)
+    if not okc or not chunk then return false end
+    return chunk:match("[\r\n]ACT 1") ~= nil
+  end
+  local function track_has_vol_env_in_chain(tr)
+    local cur = tr
+    while cur do
+      if vol_env_guids[reaper.GetTrackGUID(cur)] then return true end
+      cur = reaper.GetParentTrack(cur)
+    end
+    return false
+  end
   if cfg.RESET_VOL_PAN then
     local vp_tracks, vp_seen = {}, {}
     for _, tr in ipairs(item_tracks) do
@@ -3792,12 +4486,67 @@ function FLOW.hwprint(j)
         if not okc or not chunk then return false end
         return chunk:match("[\r\n]ACT 1") ~= nil
       end
-      if active_env("<VOLENV2") or active_env("<PANENV2") then
+      local has_ve = active_env("<VOLENV2")
+      if has_ve then vol_env_guids[g] = true end
+      if has_ve or active_env("<PANENV2") then
         j.hw_envwarn[#j.hw_envwarn + 1] = hw_trname(tr)
+      end
+    end
+  else
+    local vp_seen = {}
+    for _, tr in ipairs(item_tracks) do
+      local cur = tr
+      while cur do
+        local g = reaper.GetTrackGUID(cur)
+        if not vp_seen[g] then
+          vp_seen[g] = true
+          local v = reaper.GetMediaTrackInfo_Value(cur, "D_VOL")
+          if track_has_active_vol_env(cur) or v < 0.01 then vol_env_guids[g] = true end
+        end
+        cur = reaper.GetParentTrack(cur)
       end
     end
   end
   for _, l in ipairs(vol_pan_changed) do j:log_plain("  素通しにした: " .. l) end
+
+  -- レンダー済みアイテムと元のアイテムを突き合わせる共通ヘルパ（Step 6.5 検査と Step 7 並べ替えで共用）
+  local function match_hw_item(it, used_map)
+    local pos = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
+    local len = reaper.GetMediaItemInfo_Value(it, "D_LENGTH")
+    local fname = ""
+    local tk = reaper.GetActiveTake(it)
+    if tk and not reaper.TakeIsMIDI(tk) then
+      local s = reaper.GetMediaItemTake_Source(tk)
+      if s then fname = reaper.GetMediaSourceFileName(s, "") or "" end
+    end
+    local cand = {}
+    for si, s in ipairs(src) do
+      if not used_map[si]
+         and math.abs(pos - s.pos) <= 0.001
+         and len >= s.len - 0.001 and len <= s.len + tail_tol + 0.001 then
+        cand[#cand + 1] = si
+      end
+    end
+    if #cand > 1 then
+      local narrowed = {}
+      for _, si in ipairs(cand) do
+        if fname ~= "" and string.find(fname, src[si].trnm, 1, true) then narrowed[#narrowed + 1] = si end
+      end
+      -- 「Vo harm」と「Vo harm1」のように名前が包含関係にあると両方当たるので、
+      -- 一番長い（＝一番細かく一致した）トラック名だけを残す
+      if #narrowed > 1 then
+        local best = 0
+        for _, si in ipairs(narrowed) do best = math.max(best, #src[si].trnm) end
+        local longest = {}
+        for _, si in ipairs(narrowed) do
+          if #src[si].trnm == best then longest[#longest + 1] = si end
+        end
+        narrowed = longest
+      end
+      if #narrowed >= 1 then cand = narrowed end
+    end
+    return cand, fname
+  end
 
   -- --- 6. レンダー実行 ---
   local parents_before = parent_map()
@@ -3823,6 +4572,144 @@ function FLOW.hwprint(j)
   for _, p in ipairs(targets) do j:verify(p) end
   if #added == 0 then
     abort("レンダーの結果をプロジェクトに取り込めませんでした（新しいトラックが作られませんでした）。\n書き出し自体が失敗している可能性があります。")
+  end
+
+  -- --- 6.5. 音飛び自動検出＆自動リトライ（v2.12.0）---
+  -- Step 7 で並べ替える前なので、FXバイパス・フェーダー0dB・レンダー設定がそのまま維持されている。
+  if cfg.HW_DROPOUT_CHECK then
+    local max_retries = tonumber(cfg.HW_DROPOUT_RETRIES) or 2
+    local scan_used = {}
+    local recovered, unresolved = {}, {}
+    local retry_t0 = clock()
+    local saved_rf, saved_pat, saved_atp
+
+    local function begin_retry_settings(dst_dir)
+      if not saved_rf then
+        local _, crf = reaper.GetSetProjectInfo_String(0, "RENDER_FILE", "", false)
+        local _, cpt = reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", "", false)
+        saved_rf, saved_pat = crf, cpt
+        saved_atp = reaper.GetSetProjectInfo(0, "RENDER_ADDTOPROJ", 0, false)
+      end
+      reaper.GetSetProjectInfo(0, "RENDER_ADDTOPROJ", to_int(j.restore.addtoproj) & (~1), true)
+      if dst_dir and dst_dir ~= "" then
+        reaper.GetSetProjectInfo_String(0, "RENDER_FILE", dst_dir, true)
+      end
+      j:set_pattern(cfg.TMP_PREFIX .. "_hwretry")
+    end
+
+    local function end_retry_settings()
+      if saved_rf then
+        reaper.GetSetProjectInfo_String(0, "RENDER_FILE", saved_rf, true)
+        j:set_pattern(saved_pat)
+        reaper.GetSetProjectInfo(0, "RENDER_ADDTOPROJ", saved_atp, true)
+        saved_rf, saved_pat, saved_atp = nil, nil, nil
+      end
+    end
+
+    for _, atr in ipairs(added) do
+      for i = 0, reaper.CountTrackMediaItems(atr) - 1 do
+        local it = reaper.GetTrackMediaItem(atr, i)
+        local cand, fname = match_hw_item(it, scan_used)
+        local si = (#cand == 1) and cand[1] or nil
+        if si then scan_used[si] = true end
+        if fname ~= "" and fname:lower():match("%.wav$") then
+          local raw_rms, check_analog = nil, true
+          if si then
+            local s_tk = reaper.GetActiveTake(src[si].item)
+            raw_rms = j:take_rms_windows(s_tk, j.FXR, 0.010)
+            check_analog = not track_has_vol_env_in_chain(src[si].tr)
+          end
+          local chk_res = j:check_hw_wav(fname, nil, { raw_rms = raw_rms, check_analog = check_analog })
+          local bn = fname:match("([^/\\]+)$") or fname
+          if not chk_res.ok then
+            j:log("音飛び検出: %s（%s）", bn, tostring(chk_res.summary))
+            if si and max_retries > 0 then
+              j.hw_touched_sel_items = true
+              local dst_dir = fname:match("^(.*)[/\\][^/\\]+$")
+              local fixed = false
+              local last_res = chk_res
+              for attempt = 1, max_retries do
+                begin_retry_settings(dst_dir)
+                j:select_only_item(src[si].item)
+                local tmp_wav = j:tmp_target()
+                if tmp_wav then
+                  j.temp_files[#j.temp_files + 1] = tmp_wav
+                  j:log("自動リトライ %d/%d: %s → %s", attempt, max_retries, bn, tmp_wav)
+                  with_ui_shown(function()
+                    reaper.Main_OnCommand(42230, 0)
+                  end)
+                  j:verify(tmp_wav)
+                  local r2 = j:check_hw_wav(tmp_wav, nil, { raw_rms = raw_rms, check_analog = check_analog })
+                  if r2.ok then
+                    -- 一時オフラインでファイルハンドルを解放し、安全に差し替えて再読込＋ピーク再ビルド
+                    j:select_only_item(it)
+                    reaper.Main_OnCommand(40440, 0) -- Item: Set selected media temporarily offline
+                    local rok, rerr, rleft = C.replace_file(tmp_wav, fname)
+                    if rok then
+                      pcall(os.remove, fname .. ".reapeaks")
+                      pcall(os.remove, tmp_wav .. ".reapeaks")
+                      local dp, bp = fname:match("^(.*)[/\\]([^/\\]+)$")
+                      if dp then pcall(os.remove, dp .. "/peaks/" .. bp .. ".reapeaks") end
+                      local dt, bt = tmp_wav:match("^(.*)[/\\]([^/\\]+)$")
+                      if dt then pcall(os.remove, dt .. "/peaks/" .. bt .. ".reapeaks") end
+                      j:select_only_item(it)
+                      reaper.Main_OnCommand(40439, 0) -- Item: Set selected media online
+                      reaper.Main_OnCommand(40441, 0) -- Peaks: Rebuild peaks for selected items
+                      if rleft then
+                        j:warn(("差し替え前のファイルが残っています（手で確認してください）: %s"):format(tostring(rleft)))
+                      end
+                      recovered[#recovered + 1] = bn
+                      fixed = true
+                      j:log("自動リトライ成功（%d 回目）: %s", attempt, bn)
+                      break
+                    else
+                      j:select_only_item(it)
+                      reaper.Main_OnCommand(40439, 0) -- 必ずオンラインに戻す
+                      remove_with_peaks(j, tmp_wav)
+                      j:warn(("再書き出しファイルの差し替えに失敗しました: %s（%s）"):format(bn, tostring(rerr)))
+                      break
+                    end
+                  else
+                    last_res = r2
+                    j:log("自動リトライ %d/%d でも音飛び検出: %s（%s）", attempt, max_retries, bn, tostring(r2.summary))
+                    remove_with_peaks(j, tmp_wav)
+                  end
+                else
+                  j:log("自動リトライ %d/%d: 一時書き出し先が決まりませんでした: %s", attempt, max_retries, bn)
+                end
+              end
+              if not fixed then
+                unresolved[#unresolved + 1] = { name = bn, summary = last_res.summary }
+              end
+            else
+              unresolved[#unresolved + 1] = { name = bn, summary = chk_res.summary }
+            end
+          end
+        end
+      end
+    end
+
+    end_retry_settings()
+    if j.hw_touched_sel_items and j.restore.sel_items then
+      reaper.SelectAllMediaItems(0, false)
+      for _, it in ipairs(j.restore.sel_items) do
+        if reaper.ValidatePtr(it, "MediaItem*") then reaper.SetMediaItemSelected(it, true) end
+      end
+    end
+    if #recovered > 0 then
+      j.hw_retry_line = ("音飛びを検出したため %d 本を自動で再書き出しし、解消しました（%s）")
+        :format(#recovered, table.concat(recovered, "、"))
+    end
+    for _, u in ipairs(unresolved) do
+      if max_retries > 0 then
+        j:warn(("音飛びが解消しませんでした（最大 %d 回再書き出し済み）: %s（%s）— 波形を確認してください")
+          :format(max_retries, u.name, tostring(u.summary)))
+      else
+        j:warn(("音飛びを検出しました: %s（%s）— 波形を確認してください")
+          :format(u.name, tostring(u.summary)))
+      end
+    end
+    j:log("音飛び検査完了（%.2f 秒）: 解消 %d 本 / 未解消 %d 本", clock() - retry_t0, #recovered, #unresolved)
   end
 
   -- --- 7. compressed の中へ並べ直す ---
@@ -3910,41 +4797,7 @@ function FLOW.hwprint(j)
       for _, atr in ipairs(added) do
         for i = reaper.CountTrackMediaItems(atr) - 1, 0, -1 do
           local it = reaper.GetTrackMediaItem(atr, i)
-          local pos = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
-          local len = reaper.GetMediaItemInfo_Value(it, "D_LENGTH")
-          local fname = ""
-          local tk = reaper.GetActiveTake(it)
-          if tk and not reaper.TakeIsMIDI(tk) then
-            local s = reaper.GetMediaItemTake_Source(tk)
-            if s then fname = reaper.GetMediaSourceFileName(s, "") or "" end
-          end
-
-          local cand = {}
-          for si, s in ipairs(src) do
-            if not used[si]
-               and math.abs(pos - s.pos) <= 0.001
-               and len >= s.len - 0.001 and len <= s.len + tail_tol + 0.001 then
-              cand[#cand + 1] = si
-            end
-          end
-          if #cand > 1 then
-            local narrowed = {}
-            for _, si in ipairs(cand) do
-              if fname ~= "" and string.find(fname, src[si].trnm, 1, true) then narrowed[#narrowed + 1] = si end
-            end
-            -- 「Vo harm」と「Vo harm1」のように名前が包含関係にあると両方当たるので、
-            -- 一番長い（＝一番細かく一致した）トラック名だけを残す
-            if #narrowed > 1 then
-              local best = 0
-              for _, si in ipairs(narrowed) do best = math.max(best, #src[si].trnm) end
-              local longest = {}
-              for _, si in ipairs(narrowed) do
-                if #src[si].trnm == best then longest[#longest + 1] = si end
-              end
-              narrowed = longest
-            end
-            if #narrowed >= 1 then cand = narrowed end
-          end
+          local cand, fname = match_hw_item(it, used)
 
           if #cand == 1 then
             local s = src[cand[1]]
@@ -4854,6 +5707,7 @@ function FLOW.mastering(j)
         abort(("仮トラックを『%s』の中に入れられませんでした。中断します。"):format(cfg.MASTER_NAME))
       end
     end
+    local mst_recovered = {}
     for k, u in ipairs(units) do
       local item = reaper.GetTrackMediaItem(u.track, 0)
       if not item then abort(("『%s』のアイテムが見つかりません。中断します。"):format(u.name)) end
@@ -4887,8 +5741,33 @@ function FLOW.mastering(j)
       if chk ~= 2 then
         abort(("レンダー速度を Online にできませんでした（現在値=%d）。\nハードを通らない書き出しを防ぐため中断します。"):format(chk))
       end
-      local wav2, fr2, sr2 = mst_stage(k, u, nn .. "_hw", it2, len, "実時間・ReaInsertまで", "2")
+      j:disable_anticipative_fx(j.MASTER)
+      local max_retries = cfg.HW_DROPOUT_CHECK and (tonumber(cfg.HW_DROPOUT_RETRIES) or 2) or 0
+      local wav2, fr2, sr2
+      local last_chk2
+      for attempt = 0, max_retries do
+        if attempt > 0 and wav2 then
+          drop_wav(wav2)
+          j:log("Pass M-2 再書き出し %d/%d（%s）", attempt, max_retries, u.name)
+        end
+        wav2, fr2, sr2 = mst_stage(k, u, nn .. "_hw", it2, len, "実時間・ReaInsertまで", "2")
+        if not cfg.HW_DROPOUT_CHECK then last_chk2 = { ok = true }; break end
+        last_chk2 = j:check_hw_wav(wav2, wav1, { check_analog = true })
+        if last_chk2.ok then
+          if attempt > 0 then
+            mst_recovered[#mst_recovered + 1] = u.name
+            j:log("Pass M-2 音飛び解消（%d 回目）: %s", attempt, u.name)
+          end
+          break
+        end
+        j:log("Pass M-2 音飛び検出（試行 %d/%d、%s）: %s", attempt + 1, max_retries + 1, u.name, tostring(last_chk2.summary))
+      end
+      if last_chk2 and not last_chk2.ok then
+        j:warn(("ハード通しの音飛びが解消しませんでした（最大 %d 回再書き出し済み）: %s（%s）— 波形を確認してください")
+          :format(max_retries, u.name, tostring(last_chk2.summary)))
+      end
       reaper.SNM_SetIntConfigVar("projrenderlimit", 0) -- ここから先はオフライン
+      j:restore_anticipative_fx()
       drop_item(it2)
 
       -- 3 段目（オフライン）: ReaInsert より後ろ。フェーダーを元へ戻す。名前は今までの Pass M と同じ NN.wav
@@ -4903,6 +5782,10 @@ function FLOW.mastering(j)
       drop_wav(wav1)
       drop_wav(wav2)
       u.wav_m, u.frames, u.srate = wav, frames, sr
+    end
+    if #mst_recovered > 0 then
+      j.hw_retry_line = ("ハード通しの音飛びを検出したため %d 曲を自動で再書き出しし、解消しました（%s）")
+        :format(#mst_recovered, table.concat(mst_recovered, "、"))
     end
     j:set_master_original()
     j:mst_envs(nil)
@@ -5242,7 +6125,7 @@ end
 -- ===========================================================================
 -- v2.11.0: 「REFERENCE に入れる」（2mix Render / 2mix Preview。書き出しに成功した回だけ、C.run が後片付けのあとに呼ぶ）
 -- ---------------------------------------------------------------------------
--- REFERENCE（名前で探す。大文字小文字・前後の空白は区別しない）の一番下の直接の子として新しいトラックを1本足し、
+-- REFERENCE（名前で探す。大文字小文字・前後の空白は区別しない）の一番上の直接の子として新しいトラックを1本足し、
 -- 今回書き出したファイルを書き出しの頭の位置に置く。プロジェクトに残す物なので、後片付けでは戻さない
 -- （C.run の Undo ブロックの中なので、Ctrl+Z 1回で消える）。
 -- 置けたら、REFERENCE の中で前にこのスクリプトが入れた印付きのトラック（P_EXT:TUKONYA_RENDER_REF=1）だけをミュートする。

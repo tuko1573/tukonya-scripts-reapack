@@ -24,7 +24,7 @@ local Model = dofile(SCRIPT_DIR .. "tukonya_render_model.lua")
 local S     = Model.S
 local Store = Model.Store
 
-local VERSION = "2.11.3"           -- 配布物の版。窓の見出しに出る
+local VERSION = "2.12.0"           -- 配布物の版。窓の見出しに出る
 local NAME    = "TUKONYA RENDER"
 local TITLE   = NAME .. "  v" .. VERSION   -- 窓の見出し（ImGuiの窓の名前でもある）
 local NS      = "TUKONYA_RENDER"
@@ -696,6 +696,11 @@ local function draw_done(ctx)
     if j.ref_line and not (res and (res.err or res.aborted)) then
       ImGui.Dummy(ctx, 1, 4)
       ImGui.TextWrapped(ctx, j.ref_line)
+    end
+    -- v2.12.0: ハード書き出しの音飛びを自動リトライで解消した1行（未解消は下の「注意」に出る）
+    if j.hw_retry_line and not (res and (res.err or res.aborted)) then
+      ImGui.Dummy(ctx, 1, 4)
+      ImGui.TextWrapped(ctx, j.hw_retry_line)
     end
     if j.chain_dir then
       ImGui.SeparatorText(ctx, "MASTERのプラグイン設定")

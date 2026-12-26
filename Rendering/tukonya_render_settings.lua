@@ -537,6 +537,8 @@ local COMMON = {
   DITHER_MODE         = "track",
   REAPER_DITHER_BITS  = 3,
   TMP_PREFIX          = "_tmp_hwpass_$project", -- ハード通しの中間ファイル名。最後に消す
+  HW_DROPOUT_CHECK    = true,        -- v2.12.0: ハード書き出し後に音飛びを自動検出し、異常があれば自動で回し直す
+  HW_DROPOUT_RETRIES  = 2,           -- v2.12.0: 音飛び検出時の最大リトライ回数（0〜5）
   SHOW_DONE_POPUP     = true,
   DRY_RUN             = false,
   LOG_DIR             = "",          -- 空ならREAPERのリソースフォルダ
@@ -792,6 +794,12 @@ local function check_key(tab, k, v)
   end
   if k == "REAPER_DITHER_BITS" then
     if type(v) ~= "number" or v < 0 or v > 31 then return false, "REAPER_DITHER_BITS は 0〜31 にしてください" end
+    return true
+  end
+  if k == "HW_DROPOUT_RETRIES" then
+    if type(v) ~= "number" or v < 0 or v > 5 or v ~= math.floor(v) then
+      return false, "HW_DROPOUT_RETRIES は 0〜5 の整数にしてください"
+    end
     return true
   end
   if k == "LOG_KEEP" then
