@@ -1113,15 +1113,20 @@ end
 local function link_sources(io, ps, recs, req)
   if req.via == "gmem" then
     -- the pressed marker: Ch of the request and its hidden slider3 == the request's nonce
-    local hits = {}
+    local hits, nch = {}, 0
     for _, r in ipairs(recs) do
       if r.ch ~= 0 and r.ch == req.ch and io.marker_info then
+        nch = nch + 1
         local mi = io.marker_info(r.key)
-        if mi and mi.req ~= 0 and mi.req == req.nonce then hits[#hits + 1] = { r = r, open = mi.open } end
+        if mi and mi.req ~= 0 and math.floor(mi.req + 0.5) == math.floor(req.nonce + 0.5) then
+          hits[#hits + 1] = { r = r, open = mi.open }
+        end
       end
     end
     for _, h in ipairs(hits) do if io.clear_req then io.clear_req(h.r.key) end end   -- silent [M P12]
-    if #hits == 0 then return nil, L.CODE.FAILED, "the pressed marker was not found (nonce)" end
+    if #hits == 0 then
+      return nil, L.CODE.FAILED, ("the pressed marker was not found (nonce %.0f, %d marker(s) on Ch %d)"):format(req.nonce or 0, nch, req.ch or 0)
+    end
     local pick = hits[1]
     if #hits > 1 then for _, h in ipairs(hits) do if h.open then pick = h; break end end end   -- a stale nonce saved in a project
     local r = pick.r

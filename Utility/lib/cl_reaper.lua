@@ -117,7 +117,9 @@ function M.new(R)
             local ch = math.floor((v or 0) + 0.5)
             if ch < 0 or ch > 16 then ch = 0 end
             local inf = info()
-            local key = tguid .. ":" .. tostring(R.TrackFX_GetFXGUID(tr, a) or a)
+            -- Per-tick marker lookup key: use the track FX address `a` rather than FXGUID, because containers loaded from the same
+            -- REAPER Container preset (container.ini) keep the preset's inner FXID verbatim and collide on one track.
+            local key = tguid .. ":" .. tostring(a)
             out[#out + 1] = { key = key, tguid = tguid, tindex = i + 1, tname = inf.name, selected = inf.selected,
                               automode = inf.automode, ch = ch, offline = R.TrackFX_GetOffline(tr, a), cont = parent_guid,
                               nested = parent ~= nil and ancestors_marked, order = order }
